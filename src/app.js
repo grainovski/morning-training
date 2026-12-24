@@ -261,7 +261,7 @@ function drawLog() {
   }
   drawSync();
 }
-function ask(text, yes, label = 'Изтрий') { $('askyes').textContent = label; $('asktext').textContent = text; $('ask').hidden = false; $('askyes').onclick = () => { $('ask').hidden = true; yes(); }; $('askno').onclick = () => { $('ask').hidden = true; }; $('askno').focus(); }
+function ask(text, yes, label = 'Изтрий', good = false) { $('askyes').textContent = label; $('askyes').className = good ? 'go' : 'sub'; $('askno').className = good ? 'sub' : 'go'; $('askno').textContent = good ? 'Не сега' : 'Откажи'; $('asktext').textContent = text; $('ask').hidden = false; $('askyes').onclick = () => { $('ask').hidden = true; yes(); }; $('askno').onclick = () => { $('ask').hidden = true; }; $(good ? 'askyes' : 'askno').focus(); }
 const bg1 = (n) => String(n).replace('.', ',');
 function setBody(o, at = Date.now()) { for (const [k, v] of Object.entries(o)) { st[k] = v; store.set(k, v); store.set(k + 'At', at); } store.set('dirty', true); }
 function setKg(input, msg) { const v = Math.round(+$(input).value * 10) / 10; if (!B.okKg(v)) { $(msg).textContent = 'Въведете тегло между 35 и 250 кг.'; return false; } if (v !== st.kg) setBody({ kg: v }); $(msg).textContent = 'Записано.'; syncSoon(); return true; }
@@ -386,14 +386,34 @@ function sync() {
 }
 /** Праща промените, ако входът още важи; иначе остават на устройството до „Синхронизирай“. */
 function syncSoon() { if (user && cloud.hasToken()) (busy ?? Promise.resolve()).then(sync); }
+/** Дневникът от старото приложение за Android идва в адреса, след #from=. Пази се, докато човекът влезе и реши дали да го добави. */
+const PAST = 'mt.old', SEEN = 'mt.oldDone';
+async function catchOld() {
+  const m = /^#from=([\w-]+)$/.exec(location.hash); if (!m) return; history.replaceState(history.state, '', location.pathname + location.search);
+  try {
+    if (localStorage.getItem(SEEN) === m[1].slice(-40) || m[1].length > 2e6) return; const u = Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const d = JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate'))).text()); if (!J.live(J.merge([], Array.isArray(d.log) ? d.log : [])).length) return;
+    const key = m[1].slice(-40); localStorage.setItem(PAST, JSON.stringify({ d, key, asked: past()?.key === key && past().asked }));
+  } catch { /* повреден адрес: старото приложение ще го прати пак */ }
+}
+const past = () => { try { const p = JSON.parse(localStorage.getItem(PAST)); return p && J.live(J.merge([], p.d.log)).length ? p : null; } catch { return null; } };
+let asked = false;
+function drawOld() { const p = past(), n = p ? J.live(J.merge([], p.d.log)).length : 0; $('oldnote').hidden = !p; $('oldbox').hidden = !p || !user; $('oldtext').textContent = `От предишното приложение на този телефон: ${n} ${n === 1 ? 'запис' : 'записа'}.`; }
+/** Пита веднъж при отваряне; после бутонът остава в „Дневник“. */
+function offerOld() { const p = past(); drawOld(); if (!p || !user || asked) return; asked = true; if (!p.asked) { localStorage.setItem(PAST, JSON.stringify({ ...p, asked: true })); ask(`${$('oldtext').textContent} Да ги добавя ли към вашия дневник?`, addOld, 'Добави', true); } }
+function addOld() {
+  const p = past(); if (!p || !user) return; const { log, kg, kgAt, cm, cmAt, prog, reps } = p.d; takeDoc({ log, kg, kgAt, cm, cmAt, prog, reps }); if (!store.set('log', st.log)) return; store.set('dirty', true);
+  localStorage.setItem(SEEN, p.key); localStorage.removeItem(PAST); st.kind = today().kind; drawOld(); drawHome(); drawLog(); syncSoon();
+}
 async function login() {
   $('glogin').disabled = true; $('loginerr').textContent = '';
-  try { await cloud.signIn(); const u = await cloud.me(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = today().kind; drawHome(); go('home'); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
+  try { await cloud.signIn(); const u = await cloud.me(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = today().kind; drawHome(); go('home'); offerOld(); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
 }
 async function resync() { try { if (!cloud.hasToken()) { await cloud.signIn(user.email); const u = await cloud.me(); if (u.sub !== user.sub) { cloud.forget(); note = 'Избрахте друг профил. Излезте от този профил и влезте с другия.'; return drawSync(); } } await sync(); } catch (e) { note = why(e); drawSync(); } }
 function logout() { draft = null; cloud.forget(); user = null; localStorage.removeItem('mt.user'); loadPrefs(); go('login'); }
 async function wipe() {
   if (user) { try { await ensure(st.cal?.id ? cloud.CAL : ''); await busy; await sync(); if (note) throw new Error(note); if (st.cal?.id) await ensure(cloud.CAL); if (st.wurl) await Promise.all([cloud.bridge(st.wurl, 'disconnect').catch(() => {}), st.air.at ? cloud.bridge(st.wurl, 'myairoff').catch(() => {}) : 0]); if (st.cal?.id) await cloud.dropCalendar(st.cal.id); await cloud.wipe(); } catch (e) { note = 'Данните не са изтрити. ' + (note || why(e)); return drawSync(); } }
+  const o = past(); if (o) { localStorage.setItem(SEEN, o.key); localStorage.removeItem(PAST); drawOld(); }
   const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
@@ -427,10 +447,14 @@ function wire() {
   $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
   addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (!$('sounds').hidden) { if (e.code === 'Escape') $('soundok').click(); return; } if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
   addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
+  $('oldgo').onclick = addOld;
+  if (/Android/.test(navigator.userAgent) && !window.AndroidVoice) {   // бутонът „Назад“ на телефона връща екран, вместо да затваря приложението
+    addEventListener('click', () => { if (!history.state?.mt) history.pushState({ mt: 1 }, ''); }); addEventListener('popstate', () => { if (history.state?.mt) return; if (window.androidBack()) history.pushState({ mt: 1 }, ''); else history.back(); });
+  }
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else if (document.body.dataset.screen === 'home') drawHome(); });
 }
 async function main() {
-  drawHome(); wire(); go(cloud.enabled && !user ? 'login' : 'home'); if (cloud.enabled) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
+  drawHome(); wire(); go(cloud.enabled && !user ? 'login' : 'home'); if (cloud.enabled) catchOld().then(offerOld); if (cloud.enabled) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
   try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = $('startnow').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
   S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; drawHome(); requestAnimationFrame(draw);
 }
