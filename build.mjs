@@ -1,0 +1,14 @@
+// node build.mjs → dist/index.html: един файл, който работи без интернет.
+import fs from 'node:fs'; import { createHash } from 'node:crypto'; import { build } from 'esbuild';
+const b64 = (f) => fs.readFileSync('assets/' + f).toString('base64'), mime = (f) => f.endsWith('jpg') ? 'image/jpeg' : 'image/webp';
+const r = await build({ entryPoints: ['src/app.js'], bundle: true, minify: true, write: false, target: 'chrome90', legalComments: 'none' });
+const tex = Object.fromEntries(['skin.jpg', 'shirt.jpg', 'shorts.jpg', 'shoes.jpg', 'eyes.jpg', 'hair.webp', 'brow.webp', 'lash.webp'].map((f) => [f.split('.')[0], `data:${mime(f)};base64,${b64(f)}`]));
+const data = JSON.stringify({ meta: JSON.parse(fs.readFileSync('assets/man.json')), bin: b64('man.bin'), tex });
+const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+const page = (config, head) => fs.readFileSync('src/index.html', 'utf8').replace('<!--HEAD-->', head).replace('/*CONFIG*/{}', () => JSON.stringify(config)).replace('/*DATA*/null', () => data).replace('/*APP*/', () => js);
+fs.mkdirSync('dist', { recursive: true }); const out = page({}, ''); fs.writeFileSync('dist/index.html', out); console.log((out.length / 1e6).toFixed(2), 'MB');
+// docs: вариантът за уеб адрес с вход с Google. Номерът на клиента е в config.json: { "clientId": "….apps.googleusercontent.com" }; той не е тайна.
+const cfg = fs.existsSync('config.json') ? JSON.parse(fs.readFileSync('config.json')) : {};
+fs.mkdirSync('docs', { recursive: true }); const web = page({ clientId: cfg.clientId ?? '' }, '<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#d6e6ee">');
+fs.writeFileSync('docs/index.html', web); fs.copyFileSync('web/manifest.webmanifest', 'docs/manifest.webmanifest'); fs.copyFileSync('web/privacy.html', 'docs/privacy.html'); fs.copyFileSync('android/res/mipmap-xxxhdpi/icon.png', 'docs/icon.png');
+fs.writeFileSync('docs/sw.js', fs.readFileSync('web/sw.js', 'utf8').replace('VERSION', createHash('sha256').update(web).digest('hex').slice(0, 12)));

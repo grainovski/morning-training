@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources><color name="sky">#ffd6e6ee</color><string name="app_name">Сутрешна тренировка</string>
+<style name="App" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/sky</item><item name="android:statusBarColor">#ffd6e6ee</item><item name="android:navigationBarColor">#ffd6e6ee</item><item name="android:windowLightStatusBar">true</item></style></resources>

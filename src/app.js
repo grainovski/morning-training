@@ -1,0 +1,218 @@
+import { makeStage } from './scene.js';
+import { EX } from './exercises.js';
+import { INFO, KIT } from './info.js';
+import { pickMain, swap, pickSoft, swapSoft, pickTai, swapTai, taiTimeline, timeline, total } from './plan.js';
+import * as J from './log.js';
+import * as cloud from './cloud.js';
+import { sample, cycle, mirror, lerpPose } from './poses.js';
+
+const $ = (id) => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; };
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem('mt.' + k)) ?? d; } catch { return d; } };
+let user = cloud.enabled ? read('user', null) : null;   // влезлият с Google; всеки човек има отделни записи на устройството
+const own = (k) => (user ? `u.${user.sub}.` : '') + k;
+const store = { get: (k, d) => read(own(k), d), set(k, v) { try { localStorage.setItem('mt.' + own(k), JSON.stringify(v)); return true; } catch { return false; } } };
+const st = { main: [], tl: [], i: 0, t: 0, playing: false, shown: null, view: 0 };
+function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), log: J.merge(store.get('log', []), []) }); st.kind = J.suggest(st.log, Date.now()).kind; }
+loadPrefs();
+let S = null, thumbs = {};
+const animOf = (id) => INFO[id].use ?? id;
+
+// ───────── Звук и глас ─────────
+let ac = null;
+const beep = (f = 880, d = .12, v = .18) => { if (!st.voice) return; try { ac ??= new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d); } catch { /* няма звук */ } };
+const bg = () => window.speechSynthesis?.getVoices().find((v) => v.lang.toLowerCase().startsWith('bg'));
+function say(text) { if (!st.voice) return; if (window.AndroidVoice) return window.AndroidVoice.speak(text); const v = bg(); if (!v) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = .98; speechSynthesis.speak(u); }
+const hush = () => { window.AndroidVoice?.stop(); window.speechSynthesis?.cancel(); };
+let lock = null; const awake = async (on) => { try { if (on) lock = await navigator.wakeLock?.request('screen'); else { await lock?.release(); lock = null; } } catch { /* не се поддържа */ } };
+
+// ───────── Сцена ─────────
+let cam = { az: 0, el: 0, zoom: 1 }, clock = 0, last = 0, flip = false, blinkAt = 2, dirty = true;
+function showEx(id) { if (st.shown === id) return; st.shown = id; const a = EX[animOf(id)]; S.show(a); clock = 0; cam = { az: 0, el: 0, zoom: 1 }; st.view = 0; dirty = true; }
+function flipped(a) { return { ...a, face: -(a.face ?? 0), props: a.props && Object.fromEntries(Object.entries(a.props).map(([k, p]) => [k, p && [-p[0], p[1], p[2], -(p[3] ?? 0)]])), cam: a.cam && { ...a.cam, x: -(a.cam.x ?? 0) }, db: a.db === 'l' && !a.goblet ? 'r' : a.db === 'r' ? 'l' : a.db }; }
+function draw(now) {
+  requestAnimationFrame(draw); const real = Math.min(2, (now - last) / 1000 || 0), dt = Math.min(.1, real); last = now;   // таймерът върви по истинското време
+  if (!S || !st.shown || $('player').hidden) return; tick(real);
+  if (!(st.paused && !dirty)) clock += st.paused ? 0 : dt * (INFO[st.shown].slow ?? 1);
+  paint(S, st.shown, clock, flip, canvasSize()); perf(dt); dirty = false;
+}
+function paint(S, id, time, flip, [w, h], raw = false) {
+  let a = EX[animOf(id)], p = sample(a.keys, time); if (flip) { a = flipped(a); p = mirror(p); }
+  if (flip !== paint.flip || raw || paint.id !== id) { S.show(a); paint.flip = flip; paint.id = id; }
+  if (!raw) { const br = Math.sin(clock * 1.5) * .6; p = { ...p, spine: [p.spine[0] - br, p.spine[1], p.spine[2]] }; blinkAt -= .016; S.man.blink(blinkAt < 0 ? Math.max(0, 1 - Math.abs(blinkAt + .08) / .08) : 0); if (blinkAt < -.17) blinkAt = 2 + Math.random() * 3.5; }
+  S.apply(p, a); const c = a.cam ?? {}, q = raw ? { az: 0, el: 0, zoom: 1 } : cam;
+  S.view({ ...a, cam: { ...c, az: (c.az ?? 0) + q.az, el: Math.max(2, Math.min(60, (c.el ?? 7) + q.el)), h: (c.h ?? 2.05) * q.zoom, w: (c.w ?? 1.25) * q.zoom } }, raw ? w / h : w / (h - 58), raw ? null : { w, h, top: 58 });   // бутоните отгоре не закриват главата
+  S.renderer.render(S.scene, S.camera);
+}
+let size = [0, 0];
+function canvasSize() { const b = $('stage').getBoundingClientRect(), w = Math.round(b.width), h = Math.round(b.height); if (w !== size[0] || h !== size[1]) { size = [w, h]; S.renderer.setSize(w, h, false); } return size; }
+let slow = 0, frames = 0; // при по-слаб телефон намаляваме разделителната способност
+function perf(dt) { if (++frames < 60 || dt > .09 && document.hidden) return; slow = slow * .95 + dt * .05; if (frames % 90 === 0 && slow > .036 && S.renderer.getPixelRatio() > .8) { S.renderer.setPixelRatio(Math.max(.8, S.renderer.getPixelRatio() * .75)); size = [0, 0]; } }
+function bindDrag() {
+  const c = $('stage'), pts = new Map(); let d0 = 0;
+  c.addEventListener('pointerdown', (e) => { pts.set(e.pointerId, [e.clientX, e.clientY]); c.setPointerCapture(e.pointerId); $('hint').classList.add('gone'); });
+  c.addEventListener('pointermove', (e) => { const p = pts.get(e.pointerId); if (!p) return; if (pts.size === 1) { cam.az -= (e.clientX - p[0]) * .45; cam.el += (e.clientY - p[1]) * .25; cam.el = Math.max(-12, Math.min(50, cam.el)); } pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (d0) cam.zoom = Math.max(.45, Math.min(1.5, cam.zoom * d0 / d)); d0 = d; } dirty = true; });
+  const up = (e) => { pts.delete(e.pointerId); d0 = 0; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+  c.addEventListener('wheel', (e) => { e.preventDefault(); cam.zoom = Math.max(.45, Math.min(1.5, cam.zoom * (1 + e.deltaY * .001))); dirty = true; }, { passive: false });
+}
+function thumb(id) {
+  if (thumbs[id]) return thumbs[id];
+  const a = EX[animOf(id)], old = S.renderer.getPixelRatio(); S.renderer.setPixelRatio(1); S.renderer.setSize(176, 176, false);
+  // най-показателният кадър е този, който е най-далеч от началната поза
+  paint(S, id, cycle(a.keys) * (a.keys.length > 5 && a.keys.length % 2 === 0 ? .25 : .5), false, [176, 176], true);
+  const c = document.createElement('canvas'); c.width = c.height = 176; c.getContext('2d').drawImage(S.renderer.domElement, 0, 0);
+  thumbs[id] = c.toDataURL('image/jpeg', .85); S.renderer.setPixelRatio(old); size = [0, 0]; paint.id = null; return thumbs[id];
+}
+
+// ───────── Начален екран ─────────
+const go = (id) => { for (const s of ['login', 'home', 'plan', 'player', 'done', 'log']) $(s).hidden = s !== id; document.body.dataset.screen = id; scrollTo(0, 0); };
+const press = (b, on) => b.setAttribute('aria-pressed', on);
+function drawHome() {
+  for (const b of document.querySelectorAll('[data-kit]')) press(b, st.kit.includes(b.dataset.kit)); press($('nokit'), !st.kit.length);
+  for (const b of document.querySelectorAll('[data-min]')) press(b, +b.dataset.min === st.minutes); for (const b of document.querySelectorAll('[data-level]')) press(b, b.dataset.level === st.level);
+  $('levelnote').textContent = st.level === 'easy' ? '30 секунди работа и 30 секунди почивка.' : '40 секунди работа и 20 секунди почивка.';
+  for (const b of document.querySelectorAll('[data-kind]')) press(b, b.dataset.kind === st.kind); $('kitblock').hidden = $('levelblock').hidden = st.kind === 'tai';
+  $('kindnote').textContent = J.suggest(st.log, Date.now()).text; $('week').textContent = J.assess(J.week(st.log, Date.now())).text;
+  $('acct').hidden = !user; if (user) $('who').textContent = user.email || user.name;
+}
+const save = () => { for (const k of ['kit', 'minutes', 'level', 'voice']) store.set(k, st[k]); };
+function make() {
+  st.soft = pickSoft({ recent: store.get('recentSoft', []) });
+  st.main = st.kind === 'tai' ? pickTai({ minutes: st.minutes, recent: store.get('recentTai', []) }) : pickMain({ kit: st.kit, minutes: st.minutes, recent: store.get('recent', []) }); drawPlan(); go('plan');
+}
+function drawPlan() {
+  const tai = st.kind === 'tai'; st.tl = tai ? taiTimeline(st) : timeline({ main: st.main, soft: st.soft, kit: st.kit, level: st.level });
+  $('plansum').textContent = `${Math.round(total(st.tl) / 60)} минути · ${tai ? 'лека Тай Чи програма, дръжте стол или стена наблизо' : st.kit.length ? st.kit.map((k) => KIT[k].toLowerCase()).join(', ') : 'без уреди'}`;
+  const box = $('list'); box.replaceChildren();
+  const sec = (title, note, ids, change) => {
+    const s = el('section', 'sec'), h = el('div', 'sech'); h.append(el('h2', '', title), el('span', '', note)); s.append(h); const ul = el('ul'); 
+    ids.forEach((id, i) => { const li = el('li'), im = el('img'); im.alt = ''; im.src = thumb(id); const t = el('button', 'row'); const x = el('span', 'txt'); x.append(el('strong', '', INFO[id].n), el('small', '', INFO[id].m)); t.append(im, x); t.setAttribute('aria-label', `Покажи: ${INFO[id].n}`); t.onclick = () => preview(id); li.append(t);
+      if (change) { const b = el('button', 'swap', 'Смени'); b.setAttribute('aria-label', `Смени: ${INFO[id].n}`); b.onclick = () => { if (change(id, i) !== false) drawPlan(); }; li.append(b); } ul.append(li); });
+    s.append(ul); box.append(s); };
+  const part = (p) => st.tl.filter((t) => t.part === p).map((t) => t.id);
+  sec('Загрявка', '2 мин', part('Загрявка')); if (tai) sec('Чигун и Тай Чи', '2 кръга', st.main, (id, i) => swapTai(st.main, i));
+  else { sec('Силова част', '2 кръга', st.main, (id, i) => swap(st.main, i, st.kit)); sec('Тай Чи и равновесие', '2 мин', part('Тай Чи'), (id) => swapSoft(st.soft, id)); } sec('Разтягане', '2 мин', part('Разтягане'));
+  $('floornote').hidden = !st.main.some((id) => INFO[id].floor);
+}
+
+// ───────── Изпълнение ─────────
+const step = () => st.tl[st.i], fmt = (s) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function preview(id) { st.mode = 'preview'; st.playing = false; st.paused = false; flip = false; go('player'); showEx(id); fillInfo(id); $('phase').textContent = 'Преглед'; $('count').textContent = ''; $('unit').textContent = ''; document.body.dataset.mode = 'preview'; $('bar').style.width = 0; $('left').textContent = ''; $('next').textContent = ''; $('player').dataset.phase = 'preview'; }
+function start() { st.mode = 'run'; st.acc = { warm: 0, main: 0, tai: 0, stretch: 0 }; st.at = Date.now(); document.body.dataset.mode = 'run'; st.i = 0; st.playing = true; go('player'); awake(true); beep(1, .01, .001); enter(); }
+function enter() { st.t = 0; st.phase = 'prep'; st.side = false; flip = false; st.paused = false; st.lastBeep = null; if (st.i === 1) $('hint').classList.add('gone'); st.shown = null; showEx(step().id); fillInfo(step().id); refresh();
+  const s = step(), first = s.part !== st.tl[st.i - 1]?.part; say(`${first && s.part === 'Разтягане' ? 'Време е за разтягане. ' : first && s.part === 'Тай Чи' ? 'Сега бавно и плавно. ' : ''}${st.i ? 'Следва' : 'Започваме с'} ${INFO[s.id].n}. ${INFO[s.id].s[0]}`); }
+function fillInfo(id) { const f = INFO[id]; $('name').textContent = f.n; $('musc').textContent = f.m; const ol = $('steps'); ol.replaceChildren(...f.s.map((x) => el('li', '', x))); $('warn').textContent = f.w ?? ''; $('warn').hidden = !f.w; }
+function refresh() {
+  const s = step(), rest = st.phase === 'prep', leftS = (rest ? s.prep : s.work) - st.t, f = INFO[s.id];
+  $('player').dataset.phase = st.phase; $('phase').textContent = rest ? (s.part.startsWith('Кръг') && st.kind !== 'tai' ? 'Почивка, следва:' : 'Пригответе се:') : f.sides ? (st.side ? 'Втора страна' : 'Първа страна') : s.part;
+  $('count').textContent = Math.max(0, Math.ceil(leftS)); $('unit').textContent = 'сек';
+  const T = total(st.tl), done = st.tl.slice(0, st.i).reduce((a, x) => a + x.prep + x.work, 0) + (rest ? 0 : s.prep) + st.t;
+  $('bar').style.width = `${100 * done / T}%`; $('left').textContent = `Остават ${fmt(T - done)}`; const n = st.tl[st.i + 1]; $('next').textContent = `${s.part} · ${st.i + 1} от ${st.tl.length}${n && !rest ? ` · после: ${INFO[n.id].n}` : ''}`;
+  $('play').textContent = st.paused ? 'Продължи' : 'Пауза';
+}
+function tick(dt) {
+  if (st.mode !== 'run' || !st.playing || st.paused) return; const s = step(), f = INFO[s.id]; st.t += dt; st.acc[J.catOf(s.part, st.kind)] += dt; const L = st.phase === 'prep' ? s.prep : s.work, r = Math.ceil(L - st.t);
+  if (r <= 3 && r > 0 && r !== st.lastBeep) { st.lastBeep = r; beep(660); }
+  if (f.sides && st.phase === 'work' && !st.side && st.t >= L / 2) { st.side = true; flip = true; beep(990, .25); say('Сменете страната'); }
+  if (st.t >= L) { st.lastBeep = null; if (st.phase === 'prep') { st.phase = 'work'; st.t = 0; clock = 0; beep(1040, .35); say('Начало'); } else if (st.i + 1 < st.tl.length) { st.i++; return enter(); } else return finish(); }
+  refresh();
+}
+function pause(v = !st.paused) { if (st.mode !== 'run' || !st.playing) return; st.paused = v; if (v) hush(); awake(!v); refresh(); }
+function leave() { hush(); $('quit').hidden = true; if (Object.values(st.acc).reduce((a, b) => a + b, 0) >= J.MIN_SEC) return finish(false); st.playing = false; awake(false); go('plan'); }
+const mins = (sec) => Math.max(1, Math.round(sec / 60)), KIND = { power: 'Силова тренировка', tai: 'Лека Тай Чи програма', walk: 'Разходка' }, LVL = { easy: 'леко', mid: 'умерено' }, FEEL = ['', 'беше лесно', 'беше точно', 'беше трудно'];
+const kcalText = (mm) => { const k = J.kcalOf(mm, st.kg); return k ? `около ${k} ккал` : ''; };
+function saveLog(entries) { st.log = J.merge(st.log, entries); const ok = store.set('log', st.log); store.set('dirty', true); return ok; }
+function finish(full = true) {
+  st.playing = false; awake(false); if (full) { beep(784, .2); setTimeout(() => beep(1046, .4), 200); say('Браво! Тренировката приключи.'); }
+  const plan = st.tl.filter((t) => J.catOf(t.part, st.kind) === 'main').reduce((a, t) => a + t.prep + t.work, 0), secs = Object.values(st.acc).reduce((a, b) => a + b, 0);
+  st.done = secs >= J.MIN_SEC ? J.entryOf({ at: st.at, kind: st.kind, level: st.level, kit: st.kind === 'tai' ? [] : st.kit, acc: st.acc, planMain: plan, full }) : null;
+  st.saved = st.done ? saveLog([st.done]) : true; if (st.kind === 'tai') store.set('recentTai', st.main); else { store.set('recent', st.main); store.set('recentSoft', Object.values(st.soft)); }
+  $('donehead').textContent = full ? 'Браво! Тренировката приключи.' : 'Спряхте по-рано. И това се брои.'; drawDone(); st.kind = J.suggest(st.log, Date.now()).kind; drawHome(); go('done'); syncSoon();
+}
+function drawDone() {
+  const e = st.done; $('donesum').textContent = !e ? 'Тренировката беше под 3 минути и не е записана в дневника.' : !st.saved ? 'Дневникът не можа да се запише на това устройство.' : `Записано в дневника: ${[`${mins(e.sec)} мин`, LVL[e.level], kcalText(e.mm)].filter(Boolean).join(', ')}.`;
+  $('kgblock').hidden = !!st.kg || !e; for (const b of document.querySelectorAll('[data-feel]')) { press(b, e?.feel === +b.dataset.feel); b.disabled = !e; } $('doneweek').textContent = J.assess(J.week(st.log, Date.now())).text;
+}
+
+// ───────── Дневник ─────────
+const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'], pad = (n) => String(n).padStart(2, '0'), dm = (t) => { const d = new Date(t); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}`; }, iso = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+function drawLog() {
+  const now = Date.now(), w = J.week(st.log, now), a = J.assess(w), today = J.dayOf(now);
+  $('wtext').textContent = a.text; $('wtips').replaceChildren(...a.tips.map((t) => el('p', 'tip', t)));
+  $('wgoals').replaceChildren(...[['Дни със сила', w.power, J.GOAL.power, ''], ['Дни с равновесие', w.balance, J.GOAL.balance, ''], ['Ходене и Тай Чи', w.minutes, J.GOAL.minutes, ' мин']].map(([n, v, g, u]) => { const d = el('div', 'goal' + (v >= g ? ' ok' : '')), r = el('div'); r.append(el('span', '', n), el('b', '', `${v} от ${g}${u}`)); const i = el('i'); i.style.setProperty('--p', `${Math.min(100, 100 * v / g)}%`); d.append(r, i); return d; }));
+  $('wdays').replaceChildren(...DAYS.map((n, i) => { const t = J.addDays(w.start, i), k = ['power', 'tai', 'walk'].find((x) => w.items.some((e) => e.kind === x && J.dayOf(e.id) === t)), c = el('div', t === today ? 'now' : '', n), b = el('b', k ?? '', { power: 'Сила', tai: 'Тай', walk: 'Ход' }[k] ?? ''); b.setAttribute('aria-label', k ? KIND[k] : 'без тренировка'); c.append(b); return c; }));
+  $('wdate').max = iso(now); if (!$('wdate').value) $('wdate').value = iso(now); $('kg2').value = st.kg ?? '';
+  const box = $('hist'); box.replaceChildren(); const weeks = [...new Set(J.live(st.log).map((e) => J.weekOf(e.id)))].sort((x, y) => y - x).slice(0, 26);
+  for (const t of weeks) {
+    const x = J.week(st.log, t), s = el('section', 'sec'), h = el('div', 'sech'), ul = el('ul'); h.append(el('h2', '', `${dm(t)} до ${dm(J.addDays(t, 6))}`), el('span', '', [`${Math.round(x.sec / 60)} мин`, kcalText(x.mm)].filter(Boolean).join(', '))); s.append(h); if (t !== w.start) s.append(el('p', 'lead', J.assess(x, true).text));
+    for (const e of [...x.items].reverse()) { const li = el('li', 'ent'), d = el('div'), b = el('button', '', 'Изтрий'); d.append(el('strong', '', `${DAYS[(new Date(e.id).getDay() + 6) % 7]}, ${dm(e.id)}: ${KIND[e.kind]}`), el('small', '', [e.sec ? `${mins(e.sec)} мин` : 'без данни за времето', LVL[e.level], e.mm ? kcalText(e.mm) : '', FEEL[e.feel], e.full ? '' : 'непълна'].filter(Boolean).join(', ')));
+      b.setAttribute('aria-label', `Изтрий записа от ${dm(e.id)}`); b.onclick = () => ask(`Да изтрия ли записа от ${dm(e.id)}?`, () => { saveLog([{ id: e.id, u: Date.now(), del: true }]); drawLog(); syncSoon(); }); li.append(d, b); ul.append(li); }
+    s.append(ul); box.append(s);
+  }
+  drawSync();
+}
+function ask(text, yes) { $('asktext').textContent = text; $('ask').hidden = false; $('askyes').onclick = () => { $('ask').hidden = true; yes(); }; $('askno').onclick = () => { $('ask').hidden = true; }; $('askno').focus(); }
+function setKg(input, msg) { const v = Math.round(+$(input).value); if (!(v >= 35 && v <= 250)) { $(msg).textContent = 'Въведете тегло между 35 и 250 кг.'; return false; } st.kg = v; store.set('kg', v); store.set('kgAt', Date.now()); store.set('dirty', true); $(msg).textContent = 'Записано.'; syncSoon(); return true; }
+function addWalk(min) {
+  const [y, m, d] = $('wdate').value.split('-').map(Number), now = new Date(), t = y ? new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()).getTime() : NaN;
+  if (!(t <= Date.now())) { $('walkmsg').textContent = 'Изберете днешен или минал ден.'; return; }
+  saveLog([J.walkOf(t, min, Date.now())]); drawLog(); $('walkmsg').textContent = `Добавени са ${min} минути за ${dm(t)}.`; syncSoon();
+}
+
+// ───────── Вход и синхронизация ─────────
+const WHY = { offline: 'Няма връзка с Google. Проверете интернета и опитайте отново.', denied: 'Входът не беше разрешен.', scope: 'Отбележете и достъпа до данните на приложението в Drive. Без него дневникът не може да се пази в профила ви.', popup: 'Браузърът спря прозореца на Google. Разрешете изскачащите прозорци и опитайте отново.', closed: 'Прозорецът на Google беше затворен. Опитайте отново.', expired: 'Входът изтече. Докоснете „Синхронизирай“.' };
+const why = (e) => WHY[e.message] ?? 'Google не отговори както трябва. Опитайте отново след малко.';
+let busy = null, note = '';
+function drawSync() { $('sync').hidden = $('syncbtn').hidden = !user; if (!user) return; $('syncbtn').disabled = !!busy; const at = store.get('syncAt', 0); $('sync').textContent = busy ? 'Синхронизиране…' : note || (store.get('dirty', false) || !at ? 'Има промени, които още не са в профила ви.' : `Дневникът е синхронизиран на ${dm(at)} в ${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}.`); }
+function sync() {
+  return busy ??= (async () => {
+    const sub = user.sub; note = ''; drawSync();
+    try {
+      const { id, docs } = await cloud.read(); if (user?.sub !== sub) return;
+      for (const d of docs) { st.log = J.merge(st.log, Array.isArray(d?.log) ? d.log : []); if (d?.kg >= 35 && d.kg <= 250 && (d.kgAt ?? 0) > store.get('kgAt', 0)) { st.kg = d.kg; store.set('kg', d.kg); store.set('kgAt', d.kgAt); } }
+      store.set('log', st.log); const sent = JSON.stringify([st.log, st.kg]); await cloud.write(id, { v: 1, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0) });
+      if (user?.sub !== sub) return; if (JSON.stringify([st.log, st.kg]) === sent) store.set('dirty', false); store.set('syncAt', Date.now());
+    } catch (e) { note = why(e); } finally { busy = null; drawSync(); drawHome(); if (!$('log').hidden) drawLog(); if (!$('done').hidden) drawDone(); }
+  })();
+}
+/** Праща промените, ако входът още важи; иначе остават на устройството до „Синхронизирай“. */
+function syncSoon() { if (user && cloud.hasToken()) (busy ?? Promise.resolve()).then(sync); }
+async function login() {
+  $('glogin').disabled = true; $('loginerr').textContent = '';
+  try { await cloud.signIn(); const u = await cloud.me(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = J.suggest(st.log, Date.now()).kind; drawHome(); go('home'); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
+}
+async function resync() { try { if (!cloud.hasToken()) { await cloud.signIn(user.email); const u = await cloud.me(); if (u.sub !== user.sub) { cloud.forget(); note = 'Избрахте друг профил. Излезте от този профил и влезте с другия.'; return drawSync(); } } await sync(); } catch (e) { note = why(e); drawSync(); } }
+function logout() { cloud.forget(); user = null; localStorage.removeItem('mt.user'); loadPrefs(); go('login'); }
+async function wipe() {
+  if (user) { try { if (!cloud.hasToken()) await cloud.signIn(user.email); if ((await cloud.me()).sub !== user.sub) { cloud.forget(); throw new Error('denied'); } await busy; await cloud.wipe(); } catch (e) { note = 'Данните не са изтрити. ' + why(e); return drawSync(); } }
+  const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
+  if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
+}
+window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan' || s === 'done' || s === 'log') { go('home'); return true; } return false; };
+function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
+
+function wire() {
+  for (const b of document.querySelectorAll('[data-kit]')) b.onclick = () => { const k = b.dataset.kit; st.kit = st.kit.includes(k) ? st.kit.filter((x) => x !== k) : [...st.kit, k]; save(); drawHome(); };
+  $('nokit').onclick = () => { st.kit = []; save(); drawHome(); };
+  for (const b of document.querySelectorAll('[data-min]')) b.onclick = () => { st.minutes = +b.dataset.min; save(); drawHome(); };
+  for (const b of document.querySelectorAll('[data-level]')) b.onclick = () => { st.level = b.dataset.level; save(); drawHome(); };
+  for (const b of document.querySelectorAll('[data-kind]')) b.onclick = () => { st.kind = b.dataset.kind; drawHome(); };
+  for (const b of document.querySelectorAll('[data-walk]')) b.onclick = () => addWalk(+b.dataset.walk);
+  for (const b of document.querySelectorAll('[data-feel]')) b.onclick = () => { st.done = { ...st.done, feel: +b.dataset.feel, u: Date.now() }; saveLog([st.done]); drawDone(); drawHome(); syncSoon(); };
+  const openLog = () => { $('walkmsg').textContent = $('kg2err').textContent = ''; drawLog(); go('log'); }; $('weekcard').onclick = $('tolog').onclick = openLog; $('logback').onclick = () => { drawHome(); go('home'); };
+  $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setKg('kg2', 'kg2err')) drawLog(); };
+  $('glogin').onclick = login; $('logout').onclick = logout; $('syncbtn').onclick = resync; $('wipe').onclick = () => ask(user ? 'Да изтрия ли дневника и теглото ви от това устройство и от Google Drive? Това не може да се върне.' : 'Да изтрия ли дневника и теглото ви от това устройство? Това не може да се върне.', wipe);
+  $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => go('home'); $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => go('home');
+  $('fwd').onclick = () => { if (st.i + 1 < st.tl.length) { st.i++; enter(); } else finish(Object.values(st.acc).reduce((a, b) => a + b, 0) > total(st.tl) * .8); }; $('prev').onclick = () => { if (st.phase === 'prep' && st.i) st.i--; enter(); };
+  $('quityes').onclick = leave; $('quitno').onclick = () => { $('quit').hidden = true; pause(false); };
+  const v = () => { press($('voice'), st.voice); $('voice').textContent = st.voice ? 'Звук: да' : 'Звук: не'; }; v(); $('voice').onclick = () => { st.voice = !st.voice; if (!st.voice) hush(); save(); v(); };
+  $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
+  addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+}
+async function main() {
+  drawHome(); wire(); go(cloud.enabled && !user ? 'login' : 'home'); if (cloud.enabled) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
+  try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
+  S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; requestAnimationFrame(draw);
+}
+window.MT = { st, S: () => S, start, finish, step: (dt) => tick(dt), EX, INFO }; main();
