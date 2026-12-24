@@ -5,6 +5,7 @@ import { pickMain, swap, pickSoft, swapSoft, pickTai, swapTai, taiTimeline, time
 import * as J from './log.js';
 import * as B from './body.js';
 import * as W from './program.js';
+import * as C from './charts.js';
 import * as cloud from './cloud.js';
 import { sample, cycle, mirror, lerpPose } from './poses.js';
 
@@ -72,15 +73,59 @@ function thumb(id) {
 }
 
 // ───────── Начален екран ─────────
-const go = (id) => { for (const s of ['login', 'home', 'plan', 'player', 'done', 'log', 'prog']) $(s).hidden = s !== id; document.body.dataset.screen = id; scrollTo(0, 0); };
+const TABS = ['home', 'log', 'prog', 'vitals'];
+const go = (id) => { for (const s of ['login', 'home', 'setup', 'plan', 'player', 'done', 'log', 'prog', 'vitals']) $(s).hidden = s !== id; document.body.dataset.screen = id; $('nav').hidden = !TABS.includes(id); document.body.toggleAttribute('data-nav', TABS.includes(id)); for (const b of document.querySelectorAll('#nav [data-go]')) if (b.dataset.go === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); scrollTo(0, 0); };
+/** Отваря раздел от менюто с пресни данни. */
+function tab(id) { if (id === 'home') drawHome(); if (id === 'log') { $('walkmsg').textContent = ''; drawLog(); } if (id === 'prog') return openProg(); if (id === 'vitals') { $('kg2err').textContent = $('wmsg').textContent = $('airmsg').textContent = ''; drawBody(); } go(id); }
 const press = (b, on) => b.setAttribute('aria-pressed', on);
 function drawHome() {
   for (const b of document.querySelectorAll('[data-kit]')) press(b, st.kit.includes(b.dataset.kit)); press($('nokit'), !st.kit.length);
   for (const b of document.querySelectorAll('[data-min]')) press(b, +b.dataset.min === st.minutes); for (const b of document.querySelectorAll('[data-level]')) press(b, b.dataset.level === st.level);
   $('levelnote').textContent = st.level === 'easy' ? '30 секунди работа и 30 секунди почивка.' : '40 секунди работа и 20 секунди почивка.';
   for (const b of document.querySelectorAll('[data-kind]')) press(b, b.dataset.kind === st.kind); $('kitblock').hidden = $('levelblock').hidden = st.kind === 'tai';
-  $('kindnote').textContent = today().text; $('bpnote').hidden = !B.bpHigh(st.health, Date.now()); $('bpnote').textContent = 'Последното ви кръвно в Withings е 160/100 или по-високо. Измерете го пак в покой. Докато не говорите с лекар, изберете леката програма и не задържайте дъха си.'; $('week').textContent = J.assess(J.week(st.log, Date.now())).text;
-  $('acct').hidden = !user; if (user) $('who').textContent = user.email || user.name;
+  drawNow(); drawTiles(); $('bpnote').hidden = !B.bpHigh(st.health, Date.now()); $('bpnote').textContent = 'Последното ви кръвно в Withings е 160/100 или по-високо. Измерете го пак в покой. Докато не говорите с лекар, изберете леката програма и не задържайте дъха си.'; $('acct').hidden = !user; if (user) $('who').textContent = user.email || user.name;
+}
+const TODAY = ['неделя', 'понеделник', 'вторник', 'сряда', 'четвъртък', 'петък', 'събота'], MONTH = ['януари', 'февруари', 'март', 'април', 'май', 'юни', 'юли', 'август', 'септември', 'октомври', 'ноември', 'декември'], SHORT = { power: 'Сила', tai: 'Тай Чи', walk: 'Ходене', rest: 'Почивка' };
+/** Днешната тренировка и седмицата: какво е по програма и какво е направено. */
+function drawNow() {
+  const now = Date.now(), d = new Date(now), w = J.week(st.log, now), t = today(), dn = J.dayOf(now), did = J.live(st.log).some((e) => e.kind !== 'walk' && J.dayOf(e.id) === dn), day = TODAY[d.getDay()];
+  $('nowday').textContent = `${day[0].toUpperCase()}${day.slice(1)}, ${d.getDate()} ${MONTH[d.getMonth()]}`; $('nowhead').textContent = `${st.kind === 'tai' ? 'Лека Тай\u00a0Чи' : 'Силова'}, ${st.minutes}\u00a0мин`;
+  $('nowsub').textContent = st.kind === 'tai' ? 'Без уреди, със стол или стена наблизо' : st.kit.length ? `${st.level === 'easy' ? 'Леко' : 'Умерено'}, ${st.kit.map((k) => KIT[k].toLowerCase()).join(', ')}` : `${st.level === 'easy' ? 'Леко' : 'Умерено'}, без уреди`;
+  $('kindnote').textContent = did && t.kind === st.kind && !/вече/.test(t.text) ? 'Днес вече тренирахте. Ако искате, може още веднъж.' : t.kind === st.kind ? t.text : ''; $('kindnote').hidden = !$('kindnote').textContent;
+  if (S) { $('startnow').disabled = false; $('startnow').textContent = 'Започни'; $('pic').src = thumb(st.kind === 'tai' ? 'tcMane' : st.kit.includes('db') ? 'lateral' : 'splitSquat'); }
+  const a = J.assess(w), days = DAYS.map((_, i) => J.addDays(w.start, i)), doneKind = (x) => ['power', 'tai', 'walk'].find((k) => w.items.some((e) => e.kind === k && J.dayOf(e.id) === x)), plan = st.prog?.days, need = plan?.filter((k) => k !== 'rest').length, n = days.filter(doneKind).length, k = kcalText(w.mm);
+  $('week').textContent = a.text; $('weeksum').textContent = [plan ? (n >= need ? 'Планът за седмицата е изпълнен' : `Активни дни: ${n} от ${need} по програмата`) : `Активни дни: ${n}`, w.sec ? `${Math.round(w.sec / 60)} мин` : '', w.mm ? k : ''].filter(Boolean).join(', ') + '.';
+  $('homedays').replaceChildren(...days.map((x, i) => { const f = doneKind(x), p = f ?? plan?.[i], c = el('span', x === dn ? 'now' : '', DAYS[i]), b = el('b', f ? `did ${f}` : '', !p || p === 'rest' ? '–' : { power: 'Сила', tai: 'Тай', walk: 'Ход' }[p]); b.setAttribute('aria-label', f ? `${SHORT[f]}, направено` : p ? `${SHORT[p]}, по програма` : 'без тренировка'); c.append(b); return c; }));
+}
+const hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`, DAY = 864e5, dayIso = (now, back) => { const d = new Date(now); return iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() - back)); };
+/** „днес“, „вчера“ или датата, за да личи кога данните са стари. */
+const ago = (d, now) => (d === dayIso(now, 0) ? 'днес' : d === dayIso(now, 1) ? 'вчера' : `на ${d.slice(8)}.${d.slice(5, 7)}`);
+function tile(name, note, big, body, to) {
+  const b = el('button', 'card tile'), h = el('span', 'hd'); h.append(el('b', '', name), el('span', 's', note)); b.append(h, el('span', 'big', big)); if (body?.svg) { const g = el('span'); g.innerHTML = body.svg; b.append(g); } if (body?.text) b.append(el('span', 's', body.text)); b.onclick = () => tab(to); return b;
+}
+/** Плочките: само източниците, за които има данни. По-старо от 14 дни се показва с датата си, без графика. */
+function drawTiles() {
+  const now = Date.now(), w = J.week(st.log, now), out = [], h = st.health, last14 = (back) => Array.from({ length: 14 }, (_, i) => dayIso(now, 13 - i + back)), old = (d) => d < dayIso(now, 14), OLD = { text: 'Няма по-нови данни.' };
+  const wk = [5, 4, 3, 2, 1, 0].map((i) => J.week(st.log, J.addDays(w.start, -7 * i)));
+  out.push(tile('Движение', 'тази седмица', `${w.minutes} от ${J.GOAL.minutes} мин`, wk.slice(0, 5).some((x) => x.minutes) ? { svg: C.bars(wk.map((x) => [x.minutes, `Седмица от ${dm(x.start)}: ${x.minutes} мин`]), ['преди 5 седмици', 'сега'], `Минути ходене и Тай Чи за последните 6 седмици: ${wk.map((x) => x.minutes).join(', ')}`) } : { text: 'Ходене и Тай Чи. Тук ще виждате и предишните седмици.' }, 'log'));
+  const kg = h.kg.at(-1), b = B.bmi(st.kg, st.cm), bt = b ? `ИТМ ${bg1(b)}` : '', kgAt = store.get('kgAt', 0);
+  if (st.kg) { const p = h.kg.filter((r) => r[0] > now - 92 * DAY), when = kgAt ? ago(iso(kgAt), now) : ''; out.push(tile('Тегло', [when, bt].filter(Boolean).join(', '), `${bg1(st.kg)} кг`, kg && p.length > 1 ? { svg: C.line(p.map((r) => [r[0], r[1], `${dm(r[0])}: ${bg1(r[1])} кг`]), [dm(p[0][0]), dm(p.at(-1)[0])], `Тегло от ${dm(p[0][0])} до ${dm(p.at(-1)[0])}: от ${bg1(p[0][1])} до ${bg1(p.at(-1)[1])} кг`, ' кг') } : { text: b ? '' : 'Добавете и височина, за да се изчисли индексът на телесната маса.' }, 'vitals')); }
+  else out.push(tile('Тегло', '', 'Няма записано', { text: 'Въведете тегло и височина. Нужни са за калориите.' }, 'vitals'));
+  const bp = h.bp.at(-1); if (bp) { const p = h.bp.filter((r) => r[0] > now - 60 * DAY).slice(-10); out.push(tile('Кръвно налягане', [ago(iso(bp[0]), now), bp[3] ? `пулс ${bp[3]}` : ''].filter(Boolean).join(', '), `${bp[1]}/${bp[2]}`, p.length > 1 ? { svg: C.ranges(p.map((r) => [r[1], r[2], `${dm(r[0])}: ${r[1]}/${r[2]}`]), [dm(p[0][0]), dm(p.at(-1)[0])], `Последните ${p.length} измервания: ${p.map((r) => `${r[1]}/${r[2]}`).join(', ')}`) } : old(iso(bp[0])) ? OLD : null, 'vitals')); }
+  const nights = (rows, back) => { const m = new Map(rows.map((r) => [r[0], r[1]])); return last14(back).map((d) => [m.get(d) ?? null, m.has(d) ? `${d.slice(8)}.${d.slice(5, 7)}: ${hm(m.get(d))}` : '']); };
+  const many = (x) => x.filter((v) => v[0]).length > 1, aria = (x) => `Последните 14 дни: ${x.map((v) => v[1]).filter(Boolean).join('; ')}`;
+  const sl = h.sleep.at(-1); if (sl) { const x = nights(h.sleep, 0); out.push(tile('Сън', [sl[0] === dayIso(now, 0) ? 'тази нощ' : ago(sl[0], now), sl[5] ? `оценка ${sl[5]}` : ''].filter(Boolean).join(', '), hm(sl[1]), old(sl[0]) ? OLD : many(x) ? { svg: C.bars(x, ['преди 2 седмици', 'днес'], aria(x), false) } : null, 'vitals')); }
+  const ar = st.air.nights.at(-1); if (ar) { const x = nights(st.air.nights, 1); out.push(tile('Сън с апарата', [`запис от ${ar[0].slice(8)}.${ar[0].slice(5, 7)}`, ar[2] === null ? '' : `AHI ${bg1(ar[2])}`].filter(Boolean).join(', '), hm(ar[1]), old(ar[0]) ? OLD : many(x) ? { svg: C.bars(x, ['преди 2 седмици', 'последно'], aria(x), false) } : null, 'vitals')); }
+  const avg = B.stepsAvg(h, dayIso(now, 0)), sd = Object.keys(h.steps).filter((d) => d < dayIso(now, 0)).sort().at(-1); if (avg !== null) { const x = last14(1).map((d) => [h.steps[d] ?? null, d in h.steps ? `${d.slice(8)}.${d.slice(5, 7)}: ${h.steps[d].toLocaleString('bg')}` : '']); out.push(tile('Крачки', old(sd) ? `до ${sd.slice(8)}.${sd.slice(5, 7)}` : 'средно на ден', avg.toLocaleString('bg'), old(sd) ? OLD : many(x) ? { svg: C.bars(x, ['преди 2 седмици', 'вчера'], aria(x), false) } : null, 'vitals')); }
+  if (user && !h.at && !st.air.at) out.push(tile('Още данни', '', 'Свържете уред', { text: 'Кръвното, сънят и крачките се появяват тук, ако свържете Withings или myAir.' }, 'vitals'));
+  $('tiles').replaceChildren(...out); $('upd').hidden = !user || !st.wurl || !(h.at || st.air.at); if (!dashBusy) $('dashmsg').textContent = dashNote || [h.at ? `Withings: ${stamp(h.at)}` : '', st.air.at ? `myAir: ${stamp(st.air.at)}` : ''].filter(Boolean).join('. ') + '.';
+}
+let dashBusy = false, dashNote = '';
+/** Един бутон за всички свързани уреди. Ако myAir иска код, отваря екрана, където се въвежда. */
+async function refreshAll() {
+  if (dashBusy) return; dashBusy = true; dashNote = ''; $('refresh').disabled = true; $('dashmsg').textContent = 'Обновяване…'; const errs = [];
+  try { if (st.health.at) { const e = await withings('data'); if (e) errs.push(`Withings: ${e}`); } if (st.air.at) { const e = await myair('myair'); if (e === WHY['m-code']) { dashNote = ''; go('vitals'); $('aircode').focus(); } else if (e) errs.push(`myAir: ${e}`); } }
+  finally { dashBusy = false; dashNote = errs.join(' '); $('refresh').disabled = false; drawTiles(); }
 }
 const save = () => { for (const k of ['kit', 'minutes', 'level', 'voice']) store.set(k, st[k]); };
 function make() {
@@ -148,7 +193,7 @@ function drawLog() {
   $('wtext').textContent = a.text; $('wtips').replaceChildren(...a.tips.map((t) => el('p', 'tip', t)));
   goals($('wgoals'), w);
   $('wdays').replaceChildren(...DAYS.map((n, i) => { const t = J.addDays(w.start, i), k = ['power', 'tai', 'walk'].find((x) => w.items.some((e) => e.kind === x && J.dayOf(e.id) === t)), c = el('div', t === today ? 'now' : '', n), b = el('b', k ?? '', { power: 'Сила', tai: 'Тай', walk: 'Ход' }[k] ?? ''); b.setAttribute('aria-label', k ? KIND[k] : 'без тренировка'); c.append(b); return c; }));
-  $('wdate').max = iso(now); if (!$('wdate').value) $('wdate').value = iso(now); drawBody();
+  $('wdate').max = iso(now); if (!$('wdate').value) $('wdate').value = iso(now);
   const box = $('hist'); box.replaceChildren(); const weeks = [...new Set(J.live(st.log).map((e) => J.weekOf(e.id)))].sort((x, y) => y - x).slice(0, 26);
   for (const t of weeks) {
     const x = J.week(st.log, t), s = el('section', 'sec'), h = el('div', 'sech'), ul = el('ul'); h.append(el('h2', '', `${dm(t)} до ${dm(J.addDays(t, 6))}`), el('span', '', [`${Math.round(x.sec / 60)} мин`, kcalText(x.mm)].filter(Boolean).join(', '))); s.append(h); if (t !== w.start) s.append(el('p', 'lead', J.assess(x, true).text));
@@ -170,7 +215,7 @@ function drawBody() {
   if (kg) rows.push(['Тегло', `${bg1(kg[1])} кг`, `${dm(kg[0])}${ch ? `, ${ch.diff > 0 ? '+' : ch.diff < 0 ? '−' : ''}${bg1(Math.abs(ch.diff))} кг за ${ch.days} дни` : ''}`]);
   if (bp) rows.push(['Кръвно налягане', `${bp[1]}/${bp[2]} mmHg`, dm(bp[0])]); if (bp?.[3]) rows.push(['Пулс', `${bp[3]} удара в минута`, dm(bp[0])]);
   if (h.steps[td] !== undefined) rows.push(['Крачки днес', h.steps[td].toLocaleString('bg'), '']); if (avg !== null) rows.push(['Крачки на ден', avg.toLocaleString('bg'), 'средно за последните 7 дни с данни']);
-  const s = B.sleepNow(h, Date.now()), hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  const s = B.sleepNow(h, Date.now());
   if (s) { const [d, m, deep, light, rem, score] = s.last; rows.push(['Сън', hm(m), [d.split('-').reverse().slice(0, 2).join('.'), score && `оценка ${score} от 100`].filter(Boolean).join(', ')]); if (deep || rem) rows.push(['Фази на съня', `${hm(deep)} дълбок`, `${hm(rem)} REM, ${hm(light)} лек`]); if (s.n > 1) rows.push(['Сън средно', hm(s.avg), `за последните ${s.n} нощи с данни`]); }
   $('sleepnote').textContent = !h.at || s || sleepErr ? '' : h.sleepAt ? 'Няма скорошни данни за сън. Появяват се, ако часовник или подложка на Withings мери съня ви.' : 'За данни за съня обновете скрипта с новия код и докоснете „Обнови данните“.';
   $('health').replaceChildren(...dl(rows));
@@ -178,7 +223,7 @@ function drawBody() {
 }
 /** Нощите с апарата. Само числата от myAir, без оценка и без съвети за терапията. */
 function drawAir() {
-  $('acard').hidden = !user || !st.wurl && !st.air.nights.length; const a = B.airNow(st.air, Date.now()), rows = [], hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  $('acard').hidden = !user || !st.wurl && !st.air.nights.length; const a = B.airNow(st.air, Date.now()), rows = [];
   if (a) { const [d, m, ahi, leak, score] = a.last, day = d.split('-').reverse().slice(0, 2).join('.'); rows.push(['Време с апарата', hm(m), day]); if (ahi !== null) rows.push(['AHI', bg1(ahi), 'събития на час']); if (leak !== null) rows.push(['Теч', `${bg1(leak)} л/мин`, '']); if (score !== null) rows.push(['Оценка в myAir', `${bg1(score)} от 100`, '']); if (a.n > 1) rows.push(['Средно', hm(a.min), `${a.ahi === null ? '' : `AHI ${bg1(a.ahi)}, `}последните ${a.n} нощи с данни`]); }
   $('air').replaceChildren(...dl(rows)); $('airoff').hidden = !st.air.at; $('airget').textContent = st.air.at ? 'Обнови от myAir' : 'Свържи myAir'; $('airget').hidden = !st.wurl;
   if (!$('airmsg').textContent) $('airmsg').textContent = st.air.at ? (a ? `Обновено на ${stamp(st.air.at)}.` : 'Няма нощи с апарата от последните две седмици.') : 'Връзката е неофициална и може да спре. Имейлът и паролата за myAir се записват само в скрипта ви, никога тук.';
@@ -220,6 +265,7 @@ function useHealth(r) {
 let sleepErr = false;   // скриптът е нов, но Withings не върна съня
 let draft = null;   // поставеният, но още незаписан адрес: остава в полето и след грешка
 async function withings(action) {
+  let err = '';
   if (action === 'connect') $('wurl').value = draft = cloud.tidy($('wurl').value);
   const url = action === 'connect' ? draft : st.wurl, bad = cloud.wrong(url), win = action === 'connect' && cloud.hasToken() && !bad ? open('', '_blank') : null; $('wmsg').textContent = 'Свързване…'; for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = true;
   try {
@@ -229,16 +275,19 @@ async function withings(action) {
     else if (action === 'disconnect') { st.wurl = ''; draft = null; st.health = B.empty(); store.set('wurl', ''); store.set('wurlAt', Date.now()); store.set('health', st.health); store.set('healthOff', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Връзката е прекъсната и данните от Withings са изтрити от приложението.'; }
     else { sleepErr = r.sleep === null; useHealth(r); $('wmsg').textContent = `Обновено на ${stamp(st.health.at)}.${r.sleep === null ? ' Withings не върна данните за съня. Опитайте по-късно.' : ''}`; drawHome(); }
     syncSoon();
-  } catch (e) { win?.close(); $('wmsg').textContent = why(e); if (/^[uw]-/.test(e.message) && !['w-limit', 'w-withings'].includes(e.message)) $('wset').open = true; } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); }
+  } catch (e) { win?.close(); err = $('wmsg').textContent = why(e); if (/^[uw]-/.test(e.message) && !['w-limit', 'w-withings'].includes(e.message)) $('wset').open = true; } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); drawHome(); }
+  return err;
 }
 async function myair(action, code) {
+  let err = '';
   const all = ['airget', 'airoff', 'aircodego']; $('airmsg').textContent = action === 'myair' ? 'Връзка с myAir…' : 'Прекъсване…'; for (const b of all) $(b).disabled = true;
   try {
     await ensure(); const r = await cloud.bridge(st.wurl, action, 0, 0, code); $('aircode').value = ''; $('aircodebox').hidden = true;
     if (action === 'myairoff') { st.air = B.cleanAir(null); store.set('airOff', Date.now()); $('airmsg').textContent = 'Данните от myAir са изтрити от приложението, а имейлът и паролата от скрипта.'; }
     else { st.air = B.mergeAir(st.air, r); $('airmsg').textContent = ''; }
     store.set('air', st.air); store.set('dirty', true); syncSoon();
-  } catch (e) { $('airmsg').textContent = why(e); if (e.message === 'm-code') { $('aircodebox').hidden = false; $('aircode').focus(); } else if (e.message !== 'm-badcode') $('aircodebox').hidden = true; } finally { for (const b of all) $(b).disabled = false; drawAir(); }
+  } catch (e) { err = $('airmsg').textContent = why(e); if (e.message === 'm-code') { $('aircodebox').hidden = false; $('aircode').focus(); } else if (e.message !== 'm-badcode') $('aircodebox').hidden = true; } finally { for (const b of all) $(b).disabled = false; drawAir(); drawHome(); }
+  return err;
 }
 function addWalk(min) {
   const [y, m, d] = $('wdate').value.split('-').map(Number), now = new Date(), t = y ? new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()).getTime() : NaN;
@@ -272,7 +321,7 @@ function sync() {
       for (const d of docs) takeDoc(d); store.set('log', st.log);
       const doc = giveDoc(), sent = JSON.stringify(doc); await cloud.write(id, doc);
       if (user?.sub !== sub) return; if (JSON.stringify(giveDoc()) === sent) store.set('dirty', false); store.set('syncAt', Date.now());
-    } catch (e) { note = why(e); } finally { busy = null; drawSync(); drawHome(); if (!$('log').hidden) drawLog(); if (!$('done').hidden) drawDone(); if (!$('prog').hidden) drawProg(); }
+    } catch (e) { note = why(e); } finally { busy = null; drawSync(); drawHome(); if (!$('log').hidden) drawLog(); if (!$('vitals').hidden) drawBody(); if (!$('done').hidden) drawDone(); if (!$('prog').hidden) drawProg(); }
   })();
 }
 /** Праща промените, ако входът още важи; иначе остават на устройството до „Синхронизирай“. */
@@ -288,7 +337,7 @@ async function wipe() {
   const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
-window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan' || s === 'done' || s === 'log' || s === 'prog') { go('home'); return true; } return false; };
+window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan') { go('setup'); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
 function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
 
 function wire() {
@@ -299,12 +348,13 @@ function wire() {
   for (const b of document.querySelectorAll('[data-kind]')) b.onclick = () => { st.kind = b.dataset.kind; drawHome(); };
   for (const b of document.querySelectorAll('[data-walk]')) b.onclick = () => addWalk(+b.dataset.walk);
   for (const b of document.querySelectorAll('[data-feel]')) b.onclick = () => { st.done = { ...st.done, feel: +b.dataset.feel, u: Date.now() }; saveLog([st.done]); drawDone(); drawHome(); syncSoon(); };
-  const openLog = () => { $('walkmsg').textContent = $('kg2err').textContent = $('wmsg').textContent = $('airmsg').textContent = ''; drawLog(); go('log'); }; $('weekcard').onclick = $('tolog').onclick = openLog; $('logback').onclick = () => { drawHome(); go('home'); };
-  $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setCm() && setKg('kg2', 'kg2err')) drawLog(); };
-  $('toprog').onclick = openProg; $('progback').onclick = () => { drawHome(); go('home'); }; $('progdef').onclick = () => setProg({ ...W.fresh(), time: st.prog.time }); $('ptime').onchange = () => ($('ptime').value ? setProg({ time: $('ptime').value }) : drawProg()); $('pmin').onchange = () => setProg({ minutes: +$('pmin').value }); $('pwalk').onchange = () => setProg({ walk: +$('pwalk').value });
+  $('weekcard').onclick = $('tolog').onclick = () => tab('log'); for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => tab(b.dataset.go); $('refresh').onclick = refreshAll;
+  $('startnow').onclick = () => { make(); start(); }; $('change').onclick = () => go('setup'); $('setback').onclick = () => tab('home');
+  $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setCm() && setKg('kg2', 'kg2err')) { drawBody(); drawHome(); } };
+  $('progdef').onclick = () => setProg({ ...W.fresh(), time: st.prog.time }); $('ptime').onchange = () => ($('ptime').value ? setProg({ time: $('ptime').value }) : drawProg()); $('pmin').onchange = () => setProg({ minutes: +$('pmin').value }); $('pwalk').onchange = () => setProg({ walk: +$('pwalk').value });
   $('calgo').onclick = () => toCalendar(false); $('caloff').onclick = () => ask('Да махна ли календара „Сутрешна тренировка“ с всички тренировки в него?', () => toCalendar(true)); $('wurl').oninput = () => { draft = $('wurl').value; }; $('wconn').onclick = () => withings('connect'); $('wget').onclick = () => withings('data'); $('airget').onclick = () => myair('myair'); $('aircodego').onclick = () => myair('myair', $('aircode').value.replace(/\s/g, '') || '0'); $('airoff').onclick = () => ask('Да изтрия ли данните от myAir от приложението, а имейла и паролата от скрипта?', () => myair('myairoff')); $('woff').onclick = () => ask('Да прекъсна ли връзката и да изтрия ли данните от Withings от приложението?', () => withings('disconnect'));
   $('glogin').onclick = login; $('logout').onclick = logout; $('syncbtn').onclick = resync; $('wipe').onclick = () => ask(user ? 'Да изтрия ли всичко: дневника, програмата, здравните данни, календара на приложението и копието в Google Drive? Това не може да се върне.' : 'Да изтрия ли дневника, програмата и данните за тялото от това устройство? Това не може да се върне.', wipe);
-  $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => go('home'); $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => go('home');
+  $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => go('setup'); $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => tab('home');
   $('fwd').onclick = () => { if (st.i + 1 < st.tl.length) { st.i++; enter(); } else finish(Object.values(st.acc).reduce((a, b) => a + b, 0) > total(st.tl) * .8); }; $('prev').onclick = () => { if (st.phase === 'prep' && st.i) st.i--; enter(); };
   $('quityes').onclick = leave; $('quitno').onclick = () => { $('quit').hidden = true; pause(false); };
   const v = () => { press($('voice'), st.voice); $('voice').textContent = st.voice ? 'Звук: да' : 'Звук: не'; }; v(); $('voice').onclick = () => { st.voice = !st.voice; if (!st.voice) hush(); save(); v(); };
@@ -315,7 +365,7 @@ function wire() {
 }
 async function main() {
   drawHome(); wire(); go(cloud.enabled && !user ? 'login' : 'home'); if (cloud.enabled) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
-  try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
-  S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; requestAnimationFrame(draw);
+  try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = $('startnow').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
+  S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; drawHome(); requestAnimationFrame(draw);
 }
 window.MT = { st, expire: () => cloud.forget(), S: () => S, start, finish, step: (dt) => tick(dt), EX, INFO }; main();
