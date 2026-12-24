@@ -1,5 +1,5 @@
 /**
- * Мост между Withings и „Сутрешна тренировка“. Работи във вашия Google акаунт и отговаря само на вас.
+ * Мост между Withings, myAir и „Сутрешна тренировка“. Работи във вашия Google акаунт и отговаря само на вас.
  * Project Settings > Script properties: WITHINGS_CLIENT_ID, WITHINGS_CLIENT_SECRET. Ключът стои само там.
  * Deploy > New deployment > Web app: Execute as „Me“, Who has access „Anyone“.
  */
@@ -32,8 +32,10 @@ function doPost(e) {
     }
     if (q.action === 'disconnect') { P.deleteProperty('TOKENS'); return out({ ok: true }); }
     if (q.action === 'data') return out(data(Number(q.since) || 0, Number(q.sleepSince) || 0));
+    if (q.action === 'myair') { var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return out(myData(q.code)); } finally { lock.releaseLock(); } }
+    if (q.action === 'myairoff') return out(myOff());
     return out({ error: 'action' });
-  } catch (x) { return out({ error: /^(login|limit|withings)$/.test(x.message) ? x.message : 'server' }); }
+  } catch (x) { return out({ error: /^(login|limit|withings|m-\w+)$/.test(x.message) ? x.message : 'server' }); }
 }
 
 function doGet() { return page('Мостът към Withings работи.'); }
@@ -95,3 +97,59 @@ function data(since, sleepSince) {
   var sleep = null; try { sleep = nights(sleepSince, now, token, day); } catch (x) { if (x.message === 'login') throw x; }
   return { sleep: sleep, kg: kg, bp: bp, steps: steps, cm: cm, cmAt: cmAt * 1000, at: now };
 }
+
+// ───────── ResMed myAir (Европа) ─────────
+// ResMed няма официален достъп за пациенти. Тези стъпки повтарят входа на myair.resmed.eu и могат да спрат всеки момент.
+// Описани са в https://github.com/prestomation/resmed_myair_sensors (MIT). Адресите и номерата са на самия уеб сайт, не са тайни.
+// По желание: Script properties MYAIR_EMAIL и MYAIR_PASSWORD. Паролата стои само там и се праща само на id.resmed.eu.
+var OKTA = 'https://id.resmed.eu', OAUTH = OKTA + '/oauth2/aus2uznux2sYKTsEg417/v1/', MY_CLIENT = '0oa2uz04d2Pks2NgR417', MY_HOME = 'https://myair.resmed.eu', MY_FACTOR = 'emfg9cmjqxEPr52cT417', MY_KEY = 'da2-o66oo6xdnfh5hlfuw5yw5g2dtm';
+
+function cookies() { return JSON.parse(P.getProperty('MYAIR_COOKIES') || '{}'); }
+/** Заявка, която помни „бисквитките“ на входа: заради тях кодът по имейл не се иска всеки път. */
+function okta(url, o) {
+  var c = cookies(), h = o.headers || {}; h.Accept = 'application/json'; var line = Object.keys(c).map(function (k) { return k + '=' + c[k]; }).join('; '); if (line) h.Cookie = line;
+  o.headers = h; o.muteHttpExceptions = true; o.followRedirects = false; var r = UrlFetchApp.fetch(url, o), all = r.getAllHeaders(), set = all['Set-Cookie'] || all['set-cookie'] || [];
+  (Array.isArray(set) ? set : [set]).forEach(function (s) { var m = /^\s*(DT|sid)=([^;]+)/i.exec(s); if (m) c[m[1].toLowerCase() === 'dt' ? 'DT' : 'sid'] = m[2]; }); P.setProperty('MYAIR_COOKIES', JSON.stringify(c));
+  if (r.getResponseCode() === 429) throw new Error('m-limit'); return r;
+}
+function read(r) { try { return JSON.parse(r.getContentText()) || {}; } catch (x) { throw new Error('m-changed'); } }
+function json(o) { return { method: 'post', contentType: 'application/json', payload: JSON.stringify(o) }; }
+
+/** Вход с имейл и парола. Ако myAir иска код, той се праща по имейл и приложението го пита. */
+function myLogin() {
+  var u = P.getProperty('MYAIR_EMAIL'), p = P.getProperty('MYAIR_PASSWORD'); if (!u || !p) throw new Error('m-setup');
+  if (!cookies().DT) okta(OAUTH + 'authorize', { method: 'get' });   // отговорът е грешка, нужна е само „бисквитката“
+  var r = okta(OKTA + '/api/v1/authn', json({ username: u.trim(), password: p })), a = read(r); if (r.getResponseCode() === 401) throw new Error('m-login');
+  if (a.status === 'SUCCESS' && a.sessionToken) return myToken(a.sessionToken); if (a.status === 'LOCKED_OUT') throw new Error('m-locked'); if (a.status === 'PASSWORD_EXPIRED') throw new Error('m-account'); if (a.status !== 'MFA_REQUIRED' || !a.stateToken) throw new Error('m-changed');
+  var f = ((a._embedded || {}).factors || [])[0] || {}, id = /^[\w-]+$/.test(f.id || '') ? f.id : MY_FACTOR, url = OKTA + '/api/v1/authn/factors/' + id + '/verify?rememberDevice=true', q = okta(url, json({ passCode: '', stateToken: a.stateToken }));
+  if (q.getResponseCode() !== 200) throw new Error('m-changed'); CacheService.getScriptCache().put('myair', JSON.stringify({ url: url, state: a.stateToken }), 300); throw new Error('m-code');
+}
+function myCode(code) {
+  var c = CacheService.getScriptCache(), s = JSON.parse(c.get('myair') || 'null'); if (!s) throw new Error('m-late'); if (!/^\d{4,8}$/.test(String(code))) throw new Error('m-badcode');
+  var r = okta(s.url, json({ passCode: String(code), stateToken: s.state })), a = read(r); if (r.getResponseCode() === 401) throw new Error('m-late'); if (r.getResponseCode() === 403) throw new Error('m-badcode'); if (a.status !== 'SUCCESS' || !a.sessionToken) throw new Error('m-changed');
+  c.remove('myair'); return myToken(a.sessionToken);
+}
+function myToken(session) {
+  var web = function (b) { return Utilities.base64EncodeWebSafe(b).replace(/=+$/, ''); }, v = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''), form = function (o) { return Object.keys(o).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&'); };
+  var r = okta(OAUTH + 'authorize?' + form({ client_id: MY_CLIENT, code_challenge: web(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, v)), code_challenge_method: 'S256', prompt: 'none', redirect_uri: MY_HOME, response_mode: 'fragment', response_type: 'code', sessionToken: session, scope: 'openid profile email', state: Utilities.getUuid() }), { method: 'get' });
+  var h = r.getAllHeaders(), m = /[#&]code=([^&]+)/.exec(String(h.Location || h.location || '')); if (!m) throw new Error('m-changed');
+  var t = read(okta(OAUTH + 'token', { method: 'post', payload: { client_id: MY_CLIENT, redirect_uri: MY_HOME, grant_type: 'authorization_code', code_verifier: v, code: decodeURIComponent(m[1]) } })); if (!t.access_token || !t.id_token) throw new Error('m-changed');
+  var part = t.id_token.split('.')[1]; while (part.length % 4) part += '='; var who = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(part)).getDataAsString());
+  var o = { a: t.access_token, country: who.myAirCountryId, until: Date.now() + ((t.expires_in || 600) - 60) * 1000 }; P.setProperty('MYAIR_TOKEN', JSON.stringify(o)); return o;
+}
+/** Нощите от последните 30 дни: [дата, минути, AHI, теч в л/мин, оценка]. */
+function myData(code) {
+  var t = code ? myCode(code) : JSON.parse(P.getProperty('MYAIR_TOKEN') || 'null'), fresh = !!code; if (!t || Date.now() > t.until) { t = myLogin(); fresh = true; }
+  var now = Date.now(), ymd = function (d) { return Utilities.formatDate(new Date(d), Session.getScriptTimeZone(), 'yyyy-MM-dd'); };
+  var ask = function () {
+    var o = json({ operationName: 'GetPatientSleepRecords', variables: {}, query: 'query GetPatientSleepRecords { getPatientWrapper { sleepRecords(startMonth: "' + ymd(now - 30 * 864e5) + '", endMonth: "' + ymd(now) + '") { items { startDate totalUsage sleepScore ahi leakPercentile } } } }' });
+    o.muteHttpExceptions = true; o.headers = { 'x-api-key': MY_KEY, Authorization: 'Bearer ' + t.a, rmdhandsetid: '02c1c662-c289-41fd-a9ae-196ff15b5166', rmdlanguage: 'en', rmdhandsetmodel: 'Chrome', rmdhandsetosversion: '127.0.6533.119', rmdproduct: 'myAir EU', rmdappversion: '1.0.0', rmdhandsetplatform: 'Web', rmdcountry: t.country };
+    return UrlFetchApp.fetch('https://graphql.hyperdrive.resmed.eu/graphql', o);
+  };
+  var kind = function (r) { if (r.getResponseCode() === 401) return 'unauthorized'; if (r.getResponseCode() === 429) throw new Error('m-limit'); var e = (read(r).errors || [])[0]; return e ? (e.errorInfo || {}).errorType || 'other' : ''; };
+  var r = ask(), k = kind(r); if (k === 'unauthorized' && !fresh) { t = myLogin(); r = ask(); k = kind(r); }
+  if (k === 'badRequest') throw new Error('m-account'); if (k === 'serviceUnavailable') throw new Error('m-down'); if (k) throw new Error('m-changed');
+  var items = (((read(r).data || {}).getPatientWrapper || {}).sleepRecords || {}).items; if (!Array.isArray(items)) throw new Error('m-changed'); var num = function (x) { return x === null || x === undefined || x === '' || isNaN(x) ? null : Math.round(Number(x) * 10) / 10; };
+  return { nights: items.filter(function (i) { return Number(i.totalUsage) > 0; }).map(function (i) { return [i.startDate, Math.round(Number(i.totalUsage)), num(i.ahi), num(i.leakPercentile), num(i.sleepScore)]; }), at: now };
+}
+function myOff() { ['MYAIR_TOKEN', 'MYAIR_COOKIES', 'MYAIR_PASSWORD', 'MYAIR_EMAIL'].forEach(function (k) { P.deleteProperty(k); }); CacheService.getScriptCache().remove('myair'); return { ok: true }; }

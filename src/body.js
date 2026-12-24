@@ -14,6 +14,11 @@ export function cleanHealth(h) {
 const uniq = (a) => [...new Map(a.map((r) => [r[0], r])).values()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).slice(-400);
 /** b е по-новото четене. */
 export function mergeHealth(a, b) { const x = cleanHealth(a), y = cleanHealth(b), n = y.at >= x.at ? [x, y] : [y, x], steps = { ...n[0].steps, ...n[1].steps }; return { kg: uniq([...n[0].kg, ...n[1].kg]), bp: uniq([...n[0].bp, ...n[1].bp]), steps: Object.fromEntries(Object.entries(steps).sort().slice(-400)), sleep: uniq([...n[0].sleep, ...n[1].sleep]), sleepAt: Math.max(x.sleepAt, y.sleepAt), at: n[1].at }; }
+/** myAir: нощите с апарата, [[дата, минути, AHI, теч л/мин, оценка]]; непознатото е null. */
+export function cleanAir(a) { const n = (x, hi) => (ok(x, 0, hi) ? x : null); return { nights: (Array.isArray(a?.nights) ? a.nights : []).filter((r) => Array.isArray(r) && YMD.test(r[0]) && ok(r[1], 1, 1440)).map((r) => [r[0], Math.round(r[1]), n(r[2], 200), n(r[3], 300), n(r[4], 100)]), at: ok(a?.at, 0, 1e14) ? a.at : 0 }; }
+export function mergeAir(a, b) { const x = cleanAir(a), y = cleanAir(b), n = y.at >= x.at ? [x, y] : [y, x]; return { nights: uniq([...n[0].nights, ...n[1].nights]), at: n[1].at }; }
+/** Последната нощ и средните за последните 7 нощи с апарата от последните 14 дни. */
+export function airNow(a, now) { const from = new Date(now - 14 * 864e5).toISOString().slice(0, 10), v = a.nights.filter((r) => r[0] >= from).slice(-7), avg = (i) => { const w = v.map((r) => r[i]).filter((q) => q !== null); return w.length ? w.reduce((p, q) => p + q, 0) / w.length : null; }; return v.length ? { last: v.at(-1), n: v.length, min: Math.round(avg(1)), ahi: avg(2) === null ? null : Math.round(avg(2) * 10) / 10 } : null; }
 export const bmi = (kg, cm) => (kg && cm ? Math.round(kg / (cm / 100) ** 2 * 10) / 10 : null);
 /** Скалата на СЗО за възрастни. */
 export const bmiText = (b) => b < 18.5 ? 'под нормата по скалата на СЗО (под 18,5)' : b < 25 ? 'в нормата по скалата на СЗО (18,5 до 24,9)' : b < 30 ? 'наднормено тегло по скалата на СЗО (25 до 29,9)' : 'затлъстяване по скалата на СЗО (30 и повече)';

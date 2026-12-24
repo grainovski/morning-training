@@ -14,7 +14,7 @@ let user = cloud.enabled ? read('user', null) : null;   // влезлият с G
 const own = (k) => (user ? `u.${user.sub}.` : '') + k;
 const store = { get: (k, d) => read(own(k), d), set(k, v) { try { localStorage.setItem('mt.' + own(k), JSON.stringify(v)); return true; } catch { return false; } } };
 const st = { main: [], tl: [], i: 0, t: 0, playing: false, shown: null, view: 0 };
-function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []) }); st.kind = today().kind; }
+function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), air: B.cleanAir(store.get('air', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []) }); st.kind = today().kind; }
 /** Предложението за днес: първо почивката след силов ден, после седмичната програма. */
 function today() {
   const now = Date.now(), a = J.suggest(st.log, now); if (a.kind === 'tai' || !st.prog) return a; const k = st.prog.days[(new Date(now).getDay() + 6) % 7];
@@ -166,16 +166,24 @@ function setCm() { const s = $('cm').value; if (!s) return true; const v = Math.
 function drawBody() {
   $('kg2').value = st.kg ?? ''; $('cm').value = st.cm ?? ''; const b = B.bmi(st.kg, st.cm);
   $('bmi').textContent = b ? `Индекс на телесната маса: ${bg1(b)}` : ''; $('bmitext').textContent = b ? `Това е ${B.bmiText(b)}. Числото не различава мускули от мазнини и е по-малко точно за хора над 65 години.` : 'Въведете тегло и височина, за да се изчисли индексът на телесната маса.';
-  $('wcard').hidden = !user; if (!user) return; const h = st.health, rows = [], kg = h.kg.at(-1), bp = h.bp.at(-1), ch = B.kgChange(h), td = iso(Date.now()), avg = B.stepsAvg(h, td);
+  drawAir(); $('wcard').hidden = !user; if (!user) return; const h = st.health, rows = [], kg = h.kg.at(-1), bp = h.bp.at(-1), ch = B.kgChange(h), td = iso(Date.now()), avg = B.stepsAvg(h, td);
   if (kg) rows.push(['Тегло', `${bg1(kg[1])} кг`, `${dm(kg[0])}${ch ? `, ${ch.diff > 0 ? '+' : ch.diff < 0 ? '−' : ''}${bg1(Math.abs(ch.diff))} кг за ${ch.days} дни` : ''}`]);
   if (bp) rows.push(['Кръвно налягане', `${bp[1]}/${bp[2]} mmHg`, dm(bp[0])]); if (bp?.[3]) rows.push(['Пулс', `${bp[3]} удара в минута`, dm(bp[0])]);
   if (h.steps[td] !== undefined) rows.push(['Крачки днес', h.steps[td].toLocaleString('bg'), '']); if (avg !== null) rows.push(['Крачки на ден', avg.toLocaleString('bg'), 'средно за последните 7 дни с данни']);
   const s = B.sleepNow(h, Date.now()), hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`;
   if (s) { const [d, m, deep, light, rem, score] = s.last; rows.push(['Сън', hm(m), [d.split('-').reverse().slice(0, 2).join('.'), score && `оценка ${score} от 100`].filter(Boolean).join(', ')]); if (deep || rem) rows.push(['Фази на съня', `${hm(deep)} дълбок`, `${hm(rem)} REM, ${hm(light)} лек`]); if (s.n > 1) rows.push(['Сън средно', hm(s.avg), `за последните ${s.n} нощи с данни`]); }
   $('sleepnote').textContent = !h.at || s || sleepErr ? '' : h.sleepAt ? 'Няма скорошни данни за сън. Появяват се, ако часовник или подложка на Withings мери съня ви.' : 'За данни за съня обновете скрипта с новия код и докоснете „Обнови данните“.';
-  $('health').replaceChildren(...rows.map(([n, v, x]) => { const d = el('div'), dd = el('dd', '', v); if (x) dd.append(el('small', '', x)); d.append(el('dt', '', n), dd); return d; }));
+  $('health').replaceChildren(...dl(rows));
   $('wget').hidden = $('woff').hidden = !st.wurl; if (!st.wurl || !h.at) $('wset').open = true; if (document.activeElement !== $('wurl')) $('wurl').value = draft ?? st.wurl; if (!$('wmsg').textContent && h.at) $('wmsg').textContent = `Обновено на ${stamp(h.at)}.`;
 }
+/** Нощите с апарата. Само числата от myAir, без оценка и без съвети за терапията. */
+function drawAir() {
+  $('acard').hidden = !user || !st.wurl && !st.air.nights.length; const a = B.airNow(st.air, Date.now()), rows = [], hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  if (a) { const [d, m, ahi, leak, score] = a.last, day = d.split('-').reverse().slice(0, 2).join('.'); rows.push(['Време с апарата', hm(m), day]); if (ahi !== null) rows.push(['AHI', bg1(ahi), 'събития на час']); if (leak !== null) rows.push(['Теч', `${bg1(leak)} л/мин`, '']); if (score !== null) rows.push(['Оценка в myAir', `${bg1(score)} от 100`, '']); if (a.n > 1) rows.push(['Средно', hm(a.min), `${a.ahi === null ? '' : `AHI ${bg1(a.ahi)}, `}последните ${a.n} нощи с данни`]); }
+  $('air').replaceChildren(...dl(rows)); $('airoff').hidden = !st.air.at; $('airget').textContent = st.air.at ? 'Обнови от myAir' : 'Свържи myAir'; $('airget').hidden = !st.wurl;
+  if (!$('airmsg').textContent) $('airmsg').textContent = st.air.at ? (a ? `Обновено на ${stamp(st.air.at)}.` : 'Няма нощи с апарата от последните две седмици.') : 'Връзката е неофициална и може да спре. Имейлът и паролата за myAir се записват само в скрипта ви, никога тук.';
+}
+const dl = (rows) => rows.map(([n, v, x]) => { const d = el('div'), dd = el('dd', '', v); if (x) dd.append(el('small', '', x)); d.append(el('dt', '', n), dd); return d; });
 const stamp = (t) => { const d = new Date(t); return `${dm(t)} в ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 // ───────── Седмична програма ─────────
@@ -223,6 +231,15 @@ async function withings(action) {
     syncSoon();
   } catch (e) { win?.close(); $('wmsg').textContent = why(e); if (/^[uw]-/.test(e.message) && !['w-limit', 'w-withings'].includes(e.message)) $('wset').open = true; } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); }
 }
+async function myair(action, code) {
+  const all = ['airget', 'airoff', 'aircodego']; $('airmsg').textContent = action === 'myair' ? 'Връзка с myAir…' : 'Прекъсване…'; for (const b of all) $(b).disabled = true;
+  try {
+    await ensure(); const r = await cloud.bridge(st.wurl, action, 0, 0, code); $('aircode').value = ''; $('aircodebox').hidden = true;
+    if (action === 'myairoff') { st.air = B.cleanAir(null); store.set('airOff', Date.now()); $('airmsg').textContent = 'Данните от myAir са изтрити от приложението, а имейлът и паролата от скрипта.'; }
+    else { st.air = B.mergeAir(st.air, r); $('airmsg').textContent = ''; }
+    store.set('air', st.air); store.set('dirty', true); syncSoon();
+  } catch (e) { $('airmsg').textContent = why(e); if (e.message === 'm-code') { $('aircodebox').hidden = false; $('aircode').focus(); } else if (e.message !== 'm-badcode') $('aircodebox').hidden = true; } finally { for (const b of all) $(b).disabled = false; drawAir(); }
+}
 function addWalk(min) {
   const [y, m, d] = $('wdate').value.split('-').map(Number), now = new Date(), t = y ? new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()).getTime() : NaN;
   if (!(t <= Date.now())) { $('walkmsg').textContent = 'Изберете днешен или минал ден.'; return; }
@@ -231,12 +248,13 @@ function addWalk(min) {
 
 // ───────── Вход и синхронизация ─────────
 const WHY = { offline: 'Няма връзка с Google. Проверете интернета и опитайте отново.', denied: 'Входът не беше разрешен.', scope: 'Отбележете и достъпа до данните на приложението в Drive. Без него дневникът не може да се пази в профила ви.', popup: 'Браузърът спря прозореца на Google. Разрешете изскачащите прозорци и опитайте отново.', closed: 'Прозорецът на Google беше затворен. Опитайте отново.', calscope: 'Отбележете и достъпа до календара, за да се запишат тренировките.', other: 'Избрахте друг профил. Излезте от този профил и влезте с другия.', 'u-empty': 'Поставете адреса на скрипта. Той завършва на /exec.', 'u-page': 'Това е адресът за Withings. Тук се поставя адресът на скрипта, който започва с https://script.google.com/ и завършва на /exec.', 'u-dev': 'Това е пробният адрес. Нужен е този, който завършва на /exec, от „Deploy“, „Manage deployments“.', 'u-edit': 'Това е адресът на редактора. Нужен е този, който завършва на /exec, от „Deploy“, „Manage deployments“.', 'u-bad': 'Адресът не е пълен. Трябва да започва с https://script.google.com/ и да завършва на /exec.',
-  'w-net': 'Браузърът не стигна до скрипта. Проверете интернета и дали някоя защита или разширение не спира script.google.com.', 'w-page': 'Адресът се отваря, но скриптът не върна данни. Проверете дали достъпът е „Anyone“ и пуснете „setup“ в редактора.', 'w-old': 'Публикувана е старата версия на скрипта. Отворете „Deploy“, „Manage deployments“, молива, изберете „New version“ и натиснете „Deploy“.', 'w-action': 'Публикувана е старата версия на скрипта. Отворете „Deploy“, „Manage deployments“, молива, изберете „New version“ и натиснете „Deploy“.', 'w-server': 'Скриптът спря с грешка. Пуснете „setup“ в редактора, разрешете достъпа и опитайте отново.', 'w-withings': 'Withings върна грешка. Опитайте отново след малко.', 'w-owner': 'Скриптът приема само собственика си. Влезте с Google профила, в който е създаден.', 'w-setup': 'В скрипта липсват ключовете от Withings.', 'w-login': 'Withings иска ново разрешение. Отворете „Връзка с Withings“ и докоснете „Свържи“.', 'w-limit': 'Withings ограничи заявките. Опитайте след десет минути.', expired: 'Входът изтече. Докоснете „Синхронизирай“.' };
+  'w-net': 'Браузърът не стигна до скрипта. Проверете интернета и дали някоя защита или разширение не спира script.google.com.', 'w-page': 'Адресът се отваря, но скриптът не върна данни. Проверете дали достъпът е „Anyone“ и пуснете „setup“ в редактора.', 'w-old': 'Скриптът е със стария код. Поставете новия, после „Deploy“, „Manage deployments“, молива, „New version“ и „Deploy“.', 'w-action': 'Скриптът е със стария код. Поставете новия, после „Deploy“, „Manage deployments“, молива, „New version“ и „Deploy“.', 'w-server': 'Скриптът спря с грешка. Пуснете „setup“ в редактора, разрешете достъпа и опитайте отново.', 'w-withings': 'Withings върна грешка. Опитайте отново след малко.', 'w-owner': 'Скриптът приема само собственика си. Влезте с Google профила, в който е създаден.', 'w-setup': 'В скрипта липсват ключовете от Withings.', 'w-login': 'Withings иска ново разрешение. Отворете „Връзка с Withings“ и докоснете „Свържи“.', 'w-limit': 'Withings ограничи заявките. Опитайте след десет минути.', 'm-setup': 'В скрипта липсват MYAIR_EMAIL и MYAIR_PASSWORD. Добавете ги в „Project Settings“, „Script properties“.', 'm-login': 'myAir не прие имейла или паролата. Проверете ги в „Script properties“, преди да опитате пак, за да не се заключи профилът ви.', 'm-code': 'myAir ви изпрати код по имейл. Въведете го тук до 5 минути.', 'm-badcode': 'Кодът не е верен. Проверете го и опитайте пак.', 'm-late': 'Кодът вече не важи. Докоснете бутона, за да получите нов.', 'm-limit': 'myAir ограничи заявките. Опитайте след час.', 'm-locked': 'Профилът ви в myAir е заключен. Отключете го от сайта на myAir.', 'm-account': 'myAir иска нещо от вас. Влезте в сайта му, приемете новите условия, ако има такива, и опитайте пак.', 'm-down': 'myAir временно не работи. Опитайте по-късно.', 'm-changed': 'myAir отговори неочаквано. Вероятно ResMed е променил сайта и връзката трябва да се поправи.',
+  expired: 'Входът изтече. Докоснете „Синхронизирай“.' };
 const why = (e) => WHY[e.message] ?? 'Google не отговори както трябва. Опитайте отново след малко.';
 let busy = null, note = '';
 function drawSync() { $('sync').hidden = $('syncbtn').hidden = !user; if (!user) return; $('syncbtn').disabled = !!busy; const at = store.get('syncAt', 0); $('sync').textContent = busy ? 'Синхронизиране…' : note || (store.get('dirty', false) || !at ? 'Има промени, които още не са в профила ви.' : `Дневникът е синхронизиран на ${dm(at)} в ${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}.`); }
 /** Всичко, което се пази в Drive. За единичните стойности печели по-новата промяна. */
-const giveDoc = () => ({ v: 2, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0), cm: st.cm, cmAt: store.get('cmAt', 0), prog: st.prog, cal: st.cal, wurl: st.wurl, wurlAt: store.get('wurlAt', 0), health: st.health, healthOff: store.get('healthOff', 0) });
+const giveDoc = () => ({ v: 2, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0), cm: st.cm, cmAt: store.get('cmAt', 0), prog: st.prog, cal: st.cal, wurl: st.wurl, wurlAt: store.get('wurlAt', 0), health: st.health, healthOff: store.get('healthOff', 0), air: st.air, airOff: store.get('airOff', 0) });
 function takeDoc(d) {
   if (!d || typeof d !== 'object') return; st.log = J.merge(st.log, Array.isArray(d.log) ? d.log : []);
   for (const [k, ok] of [['kg', B.okKg], ['cm', B.okCm]]) if (ok(d[k]) && (d[k + 'At'] ?? 0) > store.get(k + 'At', 0)) { st[k] = d[k]; store.set(k, d[k]); store.set(k + 'At', d[k + 'At']); }
@@ -244,6 +262,7 @@ function takeDoc(d) {
   if (d.cal && typeof d.cal.id === 'string' && (d.cal.at ?? 0) > (st.cal?.at ?? 0)) { st.cal = { id: d.cal.id, u: +d.cal.u || 0, at: +d.cal.at }; store.set('cal', st.cal); }
   if ((d.wurl === '' || cloud.BRIDGE.test(d.wurl)) && (d.wurlAt ?? 0) > store.get('wurlAt', 0)) { st.wurl = d.wurl; store.set('wurl', d.wurl); store.set('wurlAt', d.wurlAt); }
   const off = Math.max(d.healthOff ?? 0, store.get('healthOff', 0)), use = (h) => ((h?.at ?? 0) > off ? h : null); store.set('healthOff', off); st.health = B.mergeHealth(use(st.health), use(d.health)); store.set('health', st.health);
+  const aoff = Math.max(d.airOff ?? 0, store.get('airOff', 0)), useA = (a) => ((a?.at ?? 0) > aoff ? a : null); store.set('airOff', aoff); st.air = B.mergeAir(useA(st.air), useA(d.air)); store.set('air', st.air);
 }
 function sync() {
   return busy ??= (async () => {
@@ -265,7 +284,7 @@ async function login() {
 async function resync() { try { if (!cloud.hasToken()) { await cloud.signIn(user.email); const u = await cloud.me(); if (u.sub !== user.sub) { cloud.forget(); note = 'Избрахте друг профил. Излезте от този профил и влезте с другия.'; return drawSync(); } } await sync(); } catch (e) { note = why(e); drawSync(); } }
 function logout() { draft = null; cloud.forget(); user = null; localStorage.removeItem('mt.user'); loadPrefs(); go('login'); }
 async function wipe() {
-  if (user) { try { await ensure(st.cal?.id ? cloud.CAL : ''); await busy; await sync(); if (note) throw new Error(note); if (st.cal?.id) await ensure(cloud.CAL); if (st.wurl) await cloud.bridge(st.wurl, 'disconnect').catch(() => {}); if (st.cal?.id) await cloud.dropCalendar(st.cal.id); await cloud.wipe(); } catch (e) { note = 'Данните не са изтрити. ' + (note || why(e)); return drawSync(); } }
+  if (user) { try { await ensure(st.cal?.id ? cloud.CAL : ''); await busy; await sync(); if (note) throw new Error(note); if (st.cal?.id) await ensure(cloud.CAL); if (st.wurl) await Promise.all([cloud.bridge(st.wurl, 'disconnect').catch(() => {}), st.air.at ? cloud.bridge(st.wurl, 'myairoff').catch(() => {}) : 0]); if (st.cal?.id) await cloud.dropCalendar(st.cal.id); await cloud.wipe(); } catch (e) { note = 'Данните не са изтрити. ' + (note || why(e)); return drawSync(); } }
   const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
@@ -280,10 +299,10 @@ function wire() {
   for (const b of document.querySelectorAll('[data-kind]')) b.onclick = () => { st.kind = b.dataset.kind; drawHome(); };
   for (const b of document.querySelectorAll('[data-walk]')) b.onclick = () => addWalk(+b.dataset.walk);
   for (const b of document.querySelectorAll('[data-feel]')) b.onclick = () => { st.done = { ...st.done, feel: +b.dataset.feel, u: Date.now() }; saveLog([st.done]); drawDone(); drawHome(); syncSoon(); };
-  const openLog = () => { $('walkmsg').textContent = $('kg2err').textContent = $('wmsg').textContent = ''; drawLog(); go('log'); }; $('weekcard').onclick = $('tolog').onclick = openLog; $('logback').onclick = () => { drawHome(); go('home'); };
+  const openLog = () => { $('walkmsg').textContent = $('kg2err').textContent = $('wmsg').textContent = $('airmsg').textContent = ''; drawLog(); go('log'); }; $('weekcard').onclick = $('tolog').onclick = openLog; $('logback').onclick = () => { drawHome(); go('home'); };
   $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setCm() && setKg('kg2', 'kg2err')) drawLog(); };
   $('toprog').onclick = openProg; $('progback').onclick = () => { drawHome(); go('home'); }; $('progdef').onclick = () => setProg({ ...W.fresh(), time: st.prog.time }); $('ptime').onchange = () => ($('ptime').value ? setProg({ time: $('ptime').value }) : drawProg()); $('pmin').onchange = () => setProg({ minutes: +$('pmin').value }); $('pwalk').onchange = () => setProg({ walk: +$('pwalk').value });
-  $('calgo').onclick = () => toCalendar(false); $('caloff').onclick = () => ask('Да махна ли календара „Сутрешна тренировка“ с всички тренировки в него?', () => toCalendar(true)); $('wurl').oninput = () => { draft = $('wurl').value; }; $('wconn').onclick = () => withings('connect'); $('wget').onclick = () => withings('data'); $('woff').onclick = () => ask('Да прекъсна ли връзката и да изтрия ли данните от Withings от приложението?', () => withings('disconnect'));
+  $('calgo').onclick = () => toCalendar(false); $('caloff').onclick = () => ask('Да махна ли календара „Сутрешна тренировка“ с всички тренировки в него?', () => toCalendar(true)); $('wurl').oninput = () => { draft = $('wurl').value; }; $('wconn').onclick = () => withings('connect'); $('wget').onclick = () => withings('data'); $('airget').onclick = () => myair('myair'); $('aircodego').onclick = () => myair('myair', $('aircode').value.replace(/\s/g, '') || '0'); $('airoff').onclick = () => ask('Да изтрия ли данните от myAir от приложението, а имейла и паролата от скрипта?', () => myair('myairoff')); $('woff').onclick = () => ask('Да прекъсна ли връзката и да изтрия ли данните от Withings от приложението?', () => withings('disconnect'));
   $('glogin').onclick = login; $('logout').onclick = logout; $('syncbtn').onclick = resync; $('wipe').onclick = () => ask(user ? 'Да изтрия ли всичко: дневника, програмата, здравните данни, календара на приложението и копието в Google Drive? Това не може да се върне.' : 'Да изтрия ли дневника, програмата и данните за тялото от това устройство? Това не може да се върне.', wipe);
   $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => go('home'); $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => go('home');
   $('fwd').onclick = () => { if (st.i + 1 < st.tl.length) { st.i++; enter(); } else finish(Object.values(st.acc).reduce((a, b) => a + b, 0) > total(st.tl) * .8); }; $('prev').onclick = () => { if (st.phase === 'prep' && st.i) st.i--; enter(); };

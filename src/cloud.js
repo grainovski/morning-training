@@ -53,13 +53,13 @@ export const BRIDGE = /^https:\/\/script\.google\.com\/(macros|a\/macros\/[\w.-]
 export const tidy = (t) => t.replace(/\s+/g, '').replace(/[?#].*$/, '').replace(/\/macros\/u\/\d+\//, '/macros/').replace(/\/+$/, '');
 /** Какво не е наред с адреса; празно, ако е правилен. */
 export const wrong = (u) => (!u ? 'u-empty' : BRIDGE.test(u) ? '' : /github\.io/.test(u) ? 'u-page' : /\/dev$/.test(u) ? 'u-dev' : /script\.google\.com\/.*(\/edit|\/home|\/projects)/.test(u) ? 'u-edit' : 'u-bad');
-export async function bridge(url, action, since = 0, sleepSince = 0) {
+export async function bridge(url, action, since = 0, sleepSince = 0, code) {
   const bad = wrong(url); if (bad) throw new Error(bad); let r, text;
   // без заглавка: текстовата заявка минава без предварителна проверка от браузъра
-  try { r = await fetch(url, { method: 'POST', credentials: 'omit', body: JSON.stringify({ action, since, sleepSince, token }) }); text = await r.text(); } catch {
+  try { r = await fetch(url, { method: 'POST', credentials: 'omit', body: JSON.stringify({ action, since, sleepSince, code, token }) }); text = await r.text(); } catch {
     // браузърът не казва защо; пробна заявка различава недостъпен адрес от страница за грешка
     let up = false; try { await fetch(url, { mode: 'no-cors', credentials: 'omit' }); up = true; } catch { /* няма достъп */ } throw new Error(up ? 'w-page' : 'w-net');
   }
   try { r = JSON.parse(text); } catch { throw new Error('w-page'); }
-  if (!r || typeof r !== 'object') throw new Error('w-page'); if (r.error) throw new Error('w-' + r.error); return r;
+  if (!r || typeof r !== 'object') throw new Error('w-page'); if (r.error) throw new Error(/^m-/.test(r.error) ? r.error : 'w-' + r.error); return r;
 }
