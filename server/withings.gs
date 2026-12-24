@@ -31,7 +31,7 @@ function doPost(e) {
       return out({ url: 'https://account.withings.com/oauth2_user/authorize2?response_type=code&client_id=' + encodeURIComponent(P.getProperty('WITHINGS_CLIENT_ID')) + '&scope=user.metrics,user.activity&redirect_uri=' + encodeURIComponent(CALLBACK) + '&state=' + state, state: state });
     }
     if (q.action === 'disconnect') { P.deleteProperty('TOKENS'); return out({ ok: true }); }
-    if (q.action === 'data') return out(data(Number(q.since) || 0));
+    if (q.action === 'data') return out(data(Number(q.since) || 0, Number(q.sleepSince) || 0));
     return out({ error: 'action' });
   } catch (x) { return out({ error: /^(login|limit|withings)$/.test(x.message) ? x.message : 'server' }); }
 }
@@ -66,7 +66,21 @@ function pages(path, o, token) {
   } while (r.body.more && ++n < 10);
   return all;
 }
-function data(since) {
+/** Сънят за всяка нощ: [дата, минути сън, дълбок, лек, REM, оценка]. Обхватът user.activity го включва. */
+function nights(since, now, token, day) {
+  var best = {}, from = Math.max(since - 3 * 864e5, now - 366 * 864e5), min = function (s) { return Math.round((s || 0) / 60); };
+  for (var a = from; a < now; a += 90 * 864e5) {
+    pages('/v2/sleep', { action: 'getsummary', startdateymd: day(a), enddateymd: day(Math.min(a + 90 * 864e5, now)), data_fields: 'total_sleep_time,asleepduration,deepsleepduration,lightsleepduration,remsleepduration,sleep_score' }, token).forEach(function (b) {
+      (b.series || []).forEach(function (s) {
+        var d = s.data || {}, sum = (d.deepsleepduration || 0) + (d.lightsleepduration || 0) + (d.remsleepduration || 0), m = min(d.total_sleep_time || sum || d.asleepduration);
+        // при дрямка или два уреда за един ден остава най-дългият запис
+        if (m && (!best[s.date] || best[s.date][1] < m)) best[s.date] = [s.date, m, min(d.deepsleepduration), min(d.lightsleepduration), min(d.remsleepduration), d.sleep_score || 0];
+      });
+    });
+  }
+  return Object.keys(best).sort().map(function (k) { return best[k]; });
+}
+function data(since, sleepSince) {
   var token = access(), now = Date.now(), from = Math.max(since - 3 * 864e5, now - 366 * 864e5), kg = [], bp = [], cm = 0, cmAt = 0, steps = {}, day = function (t) { return Utilities.formatDate(new Date(t), Session.getScriptTimeZone(), 'yyyy-MM-dd'); };
   // височината се мери рядко, затова се търси отделно без начална дата
   pages('/measure', { action: 'getmeas', meastypes: '4', category: 1 }, token).forEach(function (b) { (b.measuregrps || []).forEach(function (g) { g.measures.forEach(function (m) { if (m.type === 4 && g.date > cmAt) { cmAt = g.date; cm = Math.round(m.value * Math.pow(10, m.unit) * 100); } }); }); });
@@ -77,5 +91,7 @@ function data(since) {
     });
   });
   pages('/v2/measure', { action: 'getactivity', startdateymd: day(from), enddateymd: day(now), data_fields: 'steps' }, token).forEach(function (b) { (b.activities || []).forEach(function (a) { if (a.steps >= 0) steps[a.date] = a.steps; }); });
-  return { kg: kg, bp: bp, steps: steps, cm: cm, cmAt: cmAt * 1000, at: now };
+  // грешка само при съня не бива да скрива останалите данни
+  var sleep = null; try { sleep = nights(sleepSince, now, token, day); } catch (x) { if (x.message === 'login') throw x; }
+  return { sleep: sleep, kg: kg, bp: bp, steps: steps, cm: cm, cmAt: cmAt * 1000, at: now };
 }

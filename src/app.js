@@ -170,6 +170,9 @@ function drawBody() {
   if (kg) rows.push(['Тегло', `${bg1(kg[1])} кг`, `${dm(kg[0])}${ch ? `, ${ch.diff > 0 ? '+' : ch.diff < 0 ? '−' : ''}${bg1(Math.abs(ch.diff))} кг за ${ch.days} дни` : ''}`]);
   if (bp) rows.push(['Кръвно налягане', `${bp[1]}/${bp[2]} mmHg`, dm(bp[0])]); if (bp?.[3]) rows.push(['Пулс', `${bp[3]} удара в минута`, dm(bp[0])]);
   if (h.steps[td] !== undefined) rows.push(['Крачки днес', h.steps[td].toLocaleString('bg'), '']); if (avg !== null) rows.push(['Крачки на ден', avg.toLocaleString('bg'), 'средно за последните 7 дни с данни']);
+  const s = B.sleepNow(h, Date.now()), hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`;
+  if (s) { const [d, m, deep, light, rem, score] = s.last; rows.push(['Сън', hm(m), [d.split('-').reverse().slice(0, 2).join('.'), score && `оценка ${score} от 100`].filter(Boolean).join(', ')]); if (deep || rem) rows.push(['Фази на съня', `${hm(deep)} дълбок`, `${hm(rem)} REM, ${hm(light)} лек`]); if (s.n > 1) rows.push(['Сън средно', hm(s.avg), `за последните ${s.n} нощи с данни`]); }
+  $('sleepnote').textContent = !h.at || s || sleepErr ? '' : h.sleepAt ? 'Няма скорошни данни за сън. Появяват се, ако часовник или подложка на Withings мери съня ви.' : 'За данни за съня обновете скрипта с новия код и докоснете „Обнови данните“.';
   $('health').replaceChildren(...rows.map(([n, v, x]) => { const d = el('div'), dd = el('dd', '', v); if (x) dd.append(el('small', '', x)); d.append(el('dt', '', n), dd); return d; }));
   $('wget').hidden = $('woff').hidden = !st.wurl; if (!st.wurl || !h.at) $('wset').open = true; if (document.activeElement !== $('wurl')) $('wurl').value = draft ?? st.wurl; if (!$('wmsg').textContent && h.at) $('wmsg').textContent = `Обновено на ${stamp(h.at)}.`;
 }
@@ -203,19 +206,20 @@ async function toCalendar(off) {
 
 // ───────── Withings ─────────
 function useHealth(r) {
-  st.health = B.mergeHealth(st.health, r); store.set('health', st.health); const l = st.health.kg.at(-1);
+  st.health = B.mergeHealth(st.health, { ...r, sleepAt: Array.isArray(r.sleep) ? r.at : 0 }); store.set('health', st.health); const l = st.health.kg.at(-1);
   if (l && l[0] > store.get('kgAt', 0)) setBody({ kg: l[1] }, l[0]); if (B.okCm(r.cm) && (r.cmAt ?? 0) > store.get('cmAt', 0)) setBody({ cm: r.cm }, r.cmAt); store.set('dirty', true);
 }
+let sleepErr = false;   // скриптът е нов, но Withings не върна съня
 let draft = null;   // поставеният, но още незаписан адрес: остава в полето и след грешка
 async function withings(action) {
   if (action === 'connect') $('wurl').value = draft = cloud.tidy($('wurl').value);
   const url = action === 'connect' ? draft : st.wurl, bad = cloud.wrong(url), win = action === 'connect' && cloud.hasToken() && !bad ? open('', '_blank') : null; $('wmsg').textContent = 'Свързване…'; for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = true;
   try {
     if (bad) throw new Error(bad); if (action !== 'connect') await ensure(); else if (!cloud.hasToken()) { await ensure(); $('wmsg').textContent = 'Входът е подновен. Докоснете „Свържи“ още веднъж.'; return; }
-    const r = await cloud.bridge(url, action, st.health.at);
+    const r = await cloud.bridge(url, action, st.health.at, st.health.sleepAt);
     if (action === 'connect') { if (!/^https:\/\/account\.withings\.com\//.test(r.url) || !r.state) throw new Error('w-old'); if (!win) throw new Error('popup'); localStorage.setItem('mt.withings', JSON.stringify({ url, state: r.state })); win.opener = null; win.location.href = r.url; st.wurl = url; draft = null; store.set('wurl', url); store.set('wurlAt', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.'; }
     else if (action === 'disconnect') { st.wurl = ''; draft = null; st.health = B.empty(); store.set('wurl', ''); store.set('wurlAt', Date.now()); store.set('health', st.health); store.set('healthOff', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Връзката е прекъсната и данните от Withings са изтрити от приложението.'; }
-    else { useHealth(r); $('wmsg').textContent = `Обновено на ${stamp(st.health.at)}.`; drawHome(); }
+    else { sleepErr = r.sleep === null; useHealth(r); $('wmsg').textContent = `Обновено на ${stamp(st.health.at)}.${r.sleep === null ? ' Withings не върна данните за съня. Опитайте по-късно.' : ''}`; drawHome(); }
     syncSoon();
   } catch (e) { win?.close(); $('wmsg').textContent = why(e); if (/^[uw]-/.test(e.message) && !['w-limit', 'w-withings'].includes(e.message)) $('wset').open = true; } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); }
 }
