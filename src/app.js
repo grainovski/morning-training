@@ -3,6 +3,8 @@ import { EX } from './exercises.js';
 import { INFO, KIT } from './info.js';
 import { pickMain, swap, pickSoft, swapSoft, pickTai, swapTai, taiTimeline, timeline, total } from './plan.js';
 import * as J from './log.js';
+import * as B from './body.js';
+import * as W from './program.js';
 import * as cloud from './cloud.js';
 import { sample, cycle, mirror, lerpPose } from './poses.js';
 
@@ -12,7 +14,12 @@ let user = cloud.enabled ? read('user', null) : null;   // влезлият с G
 const own = (k) => (user ? `u.${user.sub}.` : '') + k;
 const store = { get: (k, d) => read(own(k), d), set(k, v) { try { localStorage.setItem('mt.' + own(k), JSON.stringify(v)); return true; } catch { return false; } } };
 const st = { main: [], tl: [], i: 0, t: 0, playing: false, shown: null, view: 0 };
-function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), log: J.merge(store.get('log', []), []) }); st.kind = J.suggest(st.log, Date.now()).kind; }
+function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []) }); st.kind = today().kind; }
+/** Предложението за днес: първо почивката след силов ден, после седмичната програма. */
+function today() {
+  const now = Date.now(), a = J.suggest(st.log, now); if (a.kind === 'tai' || !st.prog) return a; const k = st.prog.days[(new Date(now).getDay() + 6) % 7];
+  return { power: { kind: 'power', text: 'По седмичната програма днес е силова тренировка.' }, tai: { kind: 'tai', text: 'По седмичната програма днес е леката Тай Чи програма.' }, walk: { kind: 'tai', text: 'По седмичната програма днес е разходка. Ако искате и друго, направете леката Тай Чи програма.' }, rest: { kind: 'tai', text: 'По седмичната програма днес е почивка. Ако искате да се раздвижите, изберете леката Тай Чи програма.' } }[k];
+}
 loadPrefs();
 let S = null, thumbs = {};
 const animOf = (id) => INFO[id].use ?? id;
@@ -65,14 +72,14 @@ function thumb(id) {
 }
 
 // ───────── Начален екран ─────────
-const go = (id) => { for (const s of ['login', 'home', 'plan', 'player', 'done', 'log']) $(s).hidden = s !== id; document.body.dataset.screen = id; scrollTo(0, 0); };
+const go = (id) => { for (const s of ['login', 'home', 'plan', 'player', 'done', 'log', 'prog']) $(s).hidden = s !== id; document.body.dataset.screen = id; scrollTo(0, 0); };
 const press = (b, on) => b.setAttribute('aria-pressed', on);
 function drawHome() {
   for (const b of document.querySelectorAll('[data-kit]')) press(b, st.kit.includes(b.dataset.kit)); press($('nokit'), !st.kit.length);
   for (const b of document.querySelectorAll('[data-min]')) press(b, +b.dataset.min === st.minutes); for (const b of document.querySelectorAll('[data-level]')) press(b, b.dataset.level === st.level);
   $('levelnote').textContent = st.level === 'easy' ? '30 секунди работа и 30 секунди почивка.' : '40 секунди работа и 20 секунди почивка.';
   for (const b of document.querySelectorAll('[data-kind]')) press(b, b.dataset.kind === st.kind); $('kitblock').hidden = $('levelblock').hidden = st.kind === 'tai';
-  $('kindnote').textContent = J.suggest(st.log, Date.now()).text; $('week').textContent = J.assess(J.week(st.log, Date.now())).text;
+  $('kindnote').textContent = today().text; $('bpnote').hidden = !B.bpHigh(st.health, Date.now()); $('bpnote').textContent = 'Последното ви кръвно в Withings е 160/100 или по-високо. Измерете го пак в покой. Докато не говорите с лекар, изберете леката програма и не задържайте дъха си.'; $('week').textContent = J.assess(J.week(st.log, Date.now())).text;
   $('acct').hidden = !user; if (user) $('who').textContent = user.email || user.name;
 }
 const save = () => { for (const k of ['kit', 'minutes', 'level', 'voice']) store.set(k, st[k]); };
@@ -127,7 +134,7 @@ function finish(full = true) {
   const plan = st.tl.filter((t) => J.catOf(t.part, st.kind) === 'main').reduce((a, t) => a + t.prep + t.work, 0), secs = Object.values(st.acc).reduce((a, b) => a + b, 0);
   st.done = secs >= J.MIN_SEC ? J.entryOf({ at: st.at, kind: st.kind, level: st.level, kit: st.kind === 'tai' ? [] : st.kit, acc: st.acc, planMain: plan, full }) : null;
   st.saved = st.done ? saveLog([st.done]) : true; if (st.kind === 'tai') store.set('recentTai', st.main); else { store.set('recent', st.main); store.set('recentSoft', Object.values(st.soft)); }
-  $('donehead').textContent = full ? 'Браво! Тренировката приключи.' : 'Спряхте по-рано. И това се брои.'; drawDone(); st.kind = J.suggest(st.log, Date.now()).kind; drawHome(); go('done'); syncSoon();
+  $('donehead').textContent = full ? 'Браво! Тренировката приключи.' : 'Спряхте по-рано. И това се брои.'; drawDone(); st.kind = today().kind; drawHome(); go('done'); syncSoon();
 }
 function drawDone() {
   const e = st.done; $('donesum').textContent = !e ? 'Тренировката беше под 3 минути и не е записана в дневника.' : !st.saved ? 'Дневникът не можа да се запише на това устройство.' : `Записано в дневника: ${[`${mins(e.sec)} мин`, LVL[e.level], kcalText(e.mm)].filter(Boolean).join(', ')}.`;
@@ -139,9 +146,9 @@ const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'], pad = (n)
 function drawLog() {
   const now = Date.now(), w = J.week(st.log, now), a = J.assess(w), today = J.dayOf(now);
   $('wtext').textContent = a.text; $('wtips').replaceChildren(...a.tips.map((t) => el('p', 'tip', t)));
-  $('wgoals').replaceChildren(...[['Дни със сила', w.power, J.GOAL.power, ''], ['Дни с равновесие', w.balance, J.GOAL.balance, ''], ['Ходене и Тай Чи', w.minutes, J.GOAL.minutes, ' мин']].map(([n, v, g, u]) => { const d = el('div', 'goal' + (v >= g ? ' ok' : '')), r = el('div'); r.append(el('span', '', n), el('b', '', `${v} от ${g}${u}`)); const i = el('i'); i.style.setProperty('--p', `${Math.min(100, 100 * v / g)}%`); d.append(r, i); return d; }));
+  goals($('wgoals'), w);
   $('wdays').replaceChildren(...DAYS.map((n, i) => { const t = J.addDays(w.start, i), k = ['power', 'tai', 'walk'].find((x) => w.items.some((e) => e.kind === x && J.dayOf(e.id) === t)), c = el('div', t === today ? 'now' : '', n), b = el('b', k ?? '', { power: 'Сила', tai: 'Тай', walk: 'Ход' }[k] ?? ''); b.setAttribute('aria-label', k ? KIND[k] : 'без тренировка'); c.append(b); return c; }));
-  $('wdate').max = iso(now); if (!$('wdate').value) $('wdate').value = iso(now); $('kg2').value = st.kg ?? '';
+  $('wdate').max = iso(now); if (!$('wdate').value) $('wdate').value = iso(now); drawBody();
   const box = $('hist'); box.replaceChildren(); const weeks = [...new Set(J.live(st.log).map((e) => J.weekOf(e.id)))].sort((x, y) => y - x).slice(0, 26);
   for (const t of weeks) {
     const x = J.week(st.log, t), s = el('section', 'sec'), h = el('div', 'sech'), ul = el('ul'); h.append(el('h2', '', `${dm(t)} до ${dm(J.addDays(t, 6))}`), el('span', '', [`${Math.round(x.sec / 60)} мин`, kcalText(x.mm)].filter(Boolean).join(', '))); s.append(h); if (t !== w.start) s.append(el('p', 'lead', J.assess(x, true).text));
@@ -152,7 +159,64 @@ function drawLog() {
   drawSync();
 }
 function ask(text, yes) { $('asktext').textContent = text; $('ask').hidden = false; $('askyes').onclick = () => { $('ask').hidden = true; yes(); }; $('askno').onclick = () => { $('ask').hidden = true; }; $('askno').focus(); }
-function setKg(input, msg) { const v = Math.round(+$(input).value); if (!(v >= 35 && v <= 250)) { $(msg).textContent = 'Въведете тегло между 35 и 250 кг.'; return false; } st.kg = v; store.set('kg', v); store.set('kgAt', Date.now()); store.set('dirty', true); $(msg).textContent = 'Записано.'; syncSoon(); return true; }
+const bg1 = (n) => String(n).replace('.', ',');
+function setBody(o, at = Date.now()) { for (const [k, v] of Object.entries(o)) { st[k] = v; store.set(k, v); store.set(k + 'At', at); } store.set('dirty', true); }
+function setKg(input, msg) { const v = Math.round(+$(input).value * 10) / 10; if (!B.okKg(v)) { $(msg).textContent = 'Въведете тегло между 35 и 250 кг.'; return false; } if (v !== st.kg) setBody({ kg: v }); $(msg).textContent = 'Записано.'; syncSoon(); return true; }
+function setCm() { const s = $('cm').value; if (!s) return true; const v = Math.round(+s); if (!B.okCm(v)) { $('kg2err').textContent = 'Въведете височина между 120 и 230 см.'; return false; } if (v !== st.cm) setBody({ cm: v }); return true; }
+function drawBody() {
+  $('kg2').value = st.kg ?? ''; $('cm').value = st.cm ?? ''; const b = B.bmi(st.kg, st.cm);
+  $('bmi').textContent = b ? `Индекс на телесната маса: ${bg1(b)}` : ''; $('bmitext').textContent = b ? `Това е ${B.bmiText(b)}. Числото не различава мускули от мазнини и е по-малко точно за хора над 65 години.` : 'Въведете тегло и височина, за да се изчисли индексът на телесната маса.';
+  $('wcard').hidden = !user; if (!user) return; const h = st.health, rows = [], kg = h.kg.at(-1), bp = h.bp.at(-1), ch = B.kgChange(h), td = iso(Date.now()), avg = B.stepsAvg(h, td);
+  if (kg) rows.push(['Тегло', `${bg1(kg[1])} кг`, `${dm(kg[0])}${ch ? `, ${ch.diff > 0 ? '+' : ch.diff < 0 ? '−' : ''}${bg1(Math.abs(ch.diff))} кг за ${ch.days} дни` : ''}`]);
+  if (bp) rows.push(['Кръвно налягане', `${bp[1]}/${bp[2]} mmHg`, dm(bp[0])]); if (bp?.[3]) rows.push(['Пулс', `${bp[3]} удара в минута`, dm(bp[0])]);
+  if (h.steps[td] !== undefined) rows.push(['Крачки днес', h.steps[td].toLocaleString('bg'), '']); if (avg !== null) rows.push(['Крачки на ден', avg.toLocaleString('bg'), 'средно за последните 7 дни с данни']);
+  $('health').replaceChildren(...rows.map(([n, v, x]) => { const d = el('div'), dd = el('dd', '', v); if (x) dd.append(el('small', '', x)); d.append(el('dt', '', n), dd); return d; }));
+  $('wget').hidden = $('woff').hidden = !st.wurl; $('wset').open = !st.wurl; if (document.activeElement !== $('wurl')) $('wurl').value = st.wurl; if (!$('wmsg').textContent && h.at) $('wmsg').textContent = `Обновено на ${stamp(h.at)}.`;
+}
+const stamp = (t) => { const d = new Date(t); return `${dm(t)} в ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+// ───────── Седмична програма ─────────
+const DAYNAME = ['Понеделник', 'Вторник', 'Сряда', 'Четвъртък', 'Петък', 'Събота', 'Неделя'], PK = { power: 'Силова', tai: 'Лека Тай Чи', walk: 'Разходка, 30 мин', rest: 'Почивка' };
+const goals = (box, w) => box.replaceChildren(...[['Дни със сила', w.power, J.GOAL.power, ''], ['Дни с равновесие', w.balance, J.GOAL.balance, ''], ['Ходене и Тай Чи', w.minutes, J.GOAL.minutes, ' мин']].map(([n, v, g, u]) => { const d = el('div', 'goal' + (v >= g ? ' ok' : '')), r = el('div'); r.append(el('span', '', n), el('b', '', `${v} от ${g}${u}`)); const i = el('i'); i.style.setProperty('--p', `${Math.min(100, 100 * v / g)}%`); d.append(r, i); return d; }));
+function setProg(o) { calNote = ''; const p = W.cleanProgram({ ...st.prog, ...o, u: Date.now() }); if (!p) return; st.prog = p; st.minutes = p.minutes; store.set('minutes', p.minutes); store.set('prog', p); store.set('dirty', true); st.kind = today().kind; drawProg(); drawHome(); syncSoon(); }
+function openProg() { calNote = ''; if (!st.prog) setProg(W.fresh()); drawProg(); go('prog'); }
+let calNote = '', calBusy = false;
+function drawProg() {
+  const p = st.prog, o = W.outcome(p); $('pdays').replaceChildren(...DAYNAME.map((n, i) => { const f = el('div', 'fld'), l = el('label', '', n), s = el('select'); l.htmlFor = s.id = 'pd' + i; for (const k of W.KINDS) { const x = el('option', '', PK[k]); x.value = k; s.append(x); } s.value = p.days[i]; s.onchange = () => { setProg({ days: p.days.map((d, j) => (j === i ? s.value : d)) }); $('pd' + i).focus(); }; f.append(l, s); return f; }));
+  $('ptime').value = p.time; $('pmin').value = p.minutes; $('pwalk').value = p.walk; const full = o.power >= J.GOAL.power && o.balance >= J.GOAL.balance, all = full && o.minutes >= J.GOAL.minutes;
+  $('pverdict').textContent = all ? 'Програмата покрива препоръките за седмицата.' : full ? 'Силата и равновесието са покрити. Трябва още ходене.' : 'Програмата още не покрива препоръките.'; $('ptip').textContent = o.close ? 'Има силови тренировки в два поредни дни. Оставете поне един ден между тях.' : ''; goals($('pgoals'), o);
+  $('calcard').hidden = !user; if (!user) return; const on = !!st.cal?.id, same = on && st.cal.u === p.u; $('calmsg').textContent = calBusy ? 'Записване в календара…' : calNote || (!on ? 'Тренировките ще се появят в отделен календар „Сутрешна тренировка“ с напомняне 10 минути по-рано. Приложението не вижда другите ви календари.' : same ? 'Календарът отговаря на програмата.' : 'Програмата е променена, но календарът още не е.');
+  $('calgo').textContent = on ? 'Обнови календара' : 'Запиши в Google Calendar'; $('calgo').disabled = calBusy; $('caloff').hidden = !on || calBusy;
+}
+/** Вход с нужния достъп; отказва, ако човекът избере друг профил. */
+async function ensure(scope) { if (cloud.hasToken(scope)) return; await cloud.signIn(user.email, scope); if ((await cloud.me()).sub !== user.sub) { cloud.forget(); throw new Error('other'); } }
+async function toCalendar(off) {
+  if (calBusy) return; calBusy = true; calNote = ''; drawProg();
+  try {
+    await ensure(cloud.CAL); await busy; await sync();   // първо последното състояние от другите устройства, за да не се създаде втори календар
+   
+    if (off) { await cloud.dropCalendar(st.cal.id); st.cal = { id: '', u: 0, at: Date.now() }; calNote = 'Календарът на приложението е махнат.'; }
+    else { const p = st.prog, zone = Intl.DateTimeFormat().resolvedOptions().timeZone, id = await cloud.calendar(st.cal?.id, zone, (have) => W.diff(have, W.events(p, Date.now(), zone, location.origin + location.pathname))); st.cal = { id, u: p.u, at: Date.now() }; calNote = 'Готово. Тренировките са в календар „Сутрешна тренировка“.'; }
+    store.set('cal', st.cal); store.set('dirty', true); syncSoon();
+  } catch (e) { calNote = e.status === 403 ? 'Google отказа достъп до календара. Проверете дали Google Calendar API е включен в проекта.' : why(e); } finally { calBusy = false; drawProg(); }
+}
+
+// ───────── Withings ─────────
+function useHealth(r) {
+  st.health = B.mergeHealth(st.health, r); store.set('health', st.health); const l = st.health.kg.at(-1);
+  if (l && l[0] > store.get('kgAt', 0)) setBody({ kg: l[1] }, l[0]); if (B.okCm(r.cm) && (r.cmAt ?? 0) > store.get('cmAt', 0)) setBody({ cm: r.cm }, r.cmAt); store.set('dirty', true);
+}
+async function withings(action) {
+  const url = action === 'connect' ? $('wurl').value.trim() : st.wurl, win = action === 'connect' && cloud.hasToken() && cloud.BRIDGE.test(url) ? open('', '_blank') : null; $('wmsg').textContent = 'Свързване…'; for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = true;
+  try {
+    if (action === 'connect' && !cloud.BRIDGE.test(url)) throw new Error('bridge'); if (action !== 'connect') await ensure(); else if (!cloud.hasToken()) { await ensure(); $('wmsg').textContent = 'Входът е подновен. Докоснете „Свържи“ още веднъж.'; return; }
+    const r = await cloud.bridge(url, action, st.health.at);
+    if (action === 'connect') { if (!/^https:\/\/account\.withings\.com\//.test(r.url)) throw new Error('bridge'); if (!win) throw new Error('popup'); win.opener = null; win.location.href = r.url; st.wurl = url; store.set('wurl', url); store.set('wurlAt', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.'; }
+    else if (action === 'disconnect') { st.wurl = ''; st.health = B.empty(); store.set('wurl', ''); store.set('wurlAt', Date.now()); store.set('health', st.health); store.set('healthOff', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Връзката е прекъсната и данните от Withings са изтрити от приложението.'; }
+    else { useHealth(r); $('wmsg').textContent = `Обновено на ${stamp(st.health.at)}.`; drawHome(); }
+    syncSoon();
+  } catch (e) { win?.close(); $('wmsg').textContent = why(e); } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); }
+}
 function addWalk(min) {
   const [y, m, d] = $('wdate').value.split('-').map(Number), now = new Date(), t = y ? new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()).getTime() : NaN;
   if (!(t <= Date.now())) { $('walkmsg').textContent = 'Изберете днешен или минал ден.'; return; }
@@ -160,35 +224,45 @@ function addWalk(min) {
 }
 
 // ───────── Вход и синхронизация ─────────
-const WHY = { offline: 'Няма връзка с Google. Проверете интернета и опитайте отново.', denied: 'Входът не беше разрешен.', scope: 'Отбележете и достъпа до данните на приложението в Drive. Без него дневникът не може да се пази в профила ви.', popup: 'Браузърът спря прозореца на Google. Разрешете изскачащите прозорци и опитайте отново.', closed: 'Прозорецът на Google беше затворен. Опитайте отново.', expired: 'Входът изтече. Докоснете „Синхронизирай“.' };
+const WHY = { offline: 'Няма връзка с Google. Проверете интернета и опитайте отново.', denied: 'Входът не беше разрешен.', scope: 'Отбележете и достъпа до данните на приложението в Drive. Без него дневникът не може да се пази в профила ви.', popup: 'Браузърът спря прозореца на Google. Разрешете изскачащите прозорци и опитайте отново.', closed: 'Прозорецът на Google беше затворен. Опитайте отново.', calscope: 'Отбележете и достъпа до календара, за да се запишат тренировките.', other: 'Избрахте друг профил. Излезте от този профил и влезте с другия.', bridge: 'Скриптът не отговори. Проверете адреса: започва с https://script.google.com/macros/s/ и завършва с /exec.', 'w-owner': 'Скриптът приема само собственика си. Влезте с Google профила, в който е създаден.', 'w-setup': 'В скрипта липсват ключовете от Withings.', 'w-login': 'Withings иска ново разрешение. Отворете „Връзка с Withings“ и докоснете „Свържи“.', 'w-limit': 'Withings ограничи заявките. Опитайте след десет минути.', expired: 'Входът изтече. Докоснете „Синхронизирай“.' };
 const why = (e) => WHY[e.message] ?? 'Google не отговори както трябва. Опитайте отново след малко.';
 let busy = null, note = '';
 function drawSync() { $('sync').hidden = $('syncbtn').hidden = !user; if (!user) return; $('syncbtn').disabled = !!busy; const at = store.get('syncAt', 0); $('sync').textContent = busy ? 'Синхронизиране…' : note || (store.get('dirty', false) || !at ? 'Има промени, които още не са в профила ви.' : `Дневникът е синхронизиран на ${dm(at)} в ${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}.`); }
+/** Всичко, което се пази в Drive. За единичните стойности печели по-новата промяна. */
+const giveDoc = () => ({ v: 2, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0), cm: st.cm, cmAt: store.get('cmAt', 0), prog: st.prog, cal: st.cal, wurl: st.wurl, wurlAt: store.get('wurlAt', 0), health: st.health, healthOff: store.get('healthOff', 0) });
+function takeDoc(d) {
+  if (!d || typeof d !== 'object') return; st.log = J.merge(st.log, Array.isArray(d.log) ? d.log : []);
+  for (const [k, ok] of [['kg', B.okKg], ['cm', B.okCm]]) if (ok(d[k]) && (d[k + 'At'] ?? 0) > store.get(k + 'At', 0)) { st[k] = d[k]; store.set(k, d[k]); store.set(k + 'At', d[k + 'At']); }
+  const p = W.cleanProgram(d.prog); if (p && p.u > (st.prog?.u ?? 0)) { st.prog = p; store.set('prog', p); st.minutes = p.minutes; store.set('minutes', p.minutes); }
+  if (d.cal && typeof d.cal.id === 'string' && (d.cal.at ?? 0) > (st.cal?.at ?? 0)) { st.cal = { id: d.cal.id, u: +d.cal.u || 0, at: +d.cal.at }; store.set('cal', st.cal); }
+  if ((d.wurl === '' || cloud.BRIDGE.test(d.wurl)) && (d.wurlAt ?? 0) > store.get('wurlAt', 0)) { st.wurl = d.wurl; store.set('wurl', d.wurl); store.set('wurlAt', d.wurlAt); }
+  const off = Math.max(d.healthOff ?? 0, store.get('healthOff', 0)), use = (h) => ((h?.at ?? 0) > off ? h : null); store.set('healthOff', off); st.health = B.mergeHealth(use(st.health), use(d.health)); store.set('health', st.health);
+}
 function sync() {
   return busy ??= (async () => {
     const sub = user.sub; note = ''; drawSync();
     try {
       const { id, docs } = await cloud.read(); if (user?.sub !== sub) return;
-      for (const d of docs) { st.log = J.merge(st.log, Array.isArray(d?.log) ? d.log : []); if (d?.kg >= 35 && d.kg <= 250 && (d.kgAt ?? 0) > store.get('kgAt', 0)) { st.kg = d.kg; store.set('kg', d.kg); store.set('kgAt', d.kgAt); } }
-      store.set('log', st.log); const sent = JSON.stringify([st.log, st.kg]); await cloud.write(id, { v: 1, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0) });
-      if (user?.sub !== sub) return; if (JSON.stringify([st.log, st.kg]) === sent) store.set('dirty', false); store.set('syncAt', Date.now());
-    } catch (e) { note = why(e); } finally { busy = null; drawSync(); drawHome(); if (!$('log').hidden) drawLog(); if (!$('done').hidden) drawDone(); }
+      for (const d of docs) takeDoc(d); store.set('log', st.log);
+      const doc = giveDoc(), sent = JSON.stringify(doc); await cloud.write(id, doc);
+      if (user?.sub !== sub) return; if (JSON.stringify(giveDoc()) === sent) store.set('dirty', false); store.set('syncAt', Date.now());
+    } catch (e) { note = why(e); } finally { busy = null; drawSync(); drawHome(); if (!$('log').hidden) drawLog(); if (!$('done').hidden) drawDone(); if (!$('prog').hidden) drawProg(); }
   })();
 }
 /** Праща промените, ако входът още важи; иначе остават на устройството до „Синхронизирай“. */
 function syncSoon() { if (user && cloud.hasToken()) (busy ?? Promise.resolve()).then(sync); }
 async function login() {
   $('glogin').disabled = true; $('loginerr').textContent = '';
-  try { await cloud.signIn(); const u = await cloud.me(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = J.suggest(st.log, Date.now()).kind; drawHome(); go('home'); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
+  try { await cloud.signIn(); const u = await cloud.me(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = today().kind; drawHome(); go('home'); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
 }
 async function resync() { try { if (!cloud.hasToken()) { await cloud.signIn(user.email); const u = await cloud.me(); if (u.sub !== user.sub) { cloud.forget(); note = 'Избрахте друг профил. Излезте от този профил и влезте с другия.'; return drawSync(); } } await sync(); } catch (e) { note = why(e); drawSync(); } }
 function logout() { cloud.forget(); user = null; localStorage.removeItem('mt.user'); loadPrefs(); go('login'); }
 async function wipe() {
-  if (user) { try { if (!cloud.hasToken()) await cloud.signIn(user.email); if ((await cloud.me()).sub !== user.sub) { cloud.forget(); throw new Error('denied'); } await busy; await cloud.wipe(); } catch (e) { note = 'Данните не са изтрити. ' + why(e); return drawSync(); } }
+  if (user) { try { await ensure(st.cal?.id ? cloud.CAL : ''); await busy; await sync(); if (note) throw new Error(note); if (st.cal?.id) await ensure(cloud.CAL); if (st.wurl) await cloud.bridge(st.wurl, 'disconnect').catch(() => {}); if (st.cal?.id) await cloud.dropCalendar(st.cal.id); await cloud.wipe(); } catch (e) { note = 'Данните не са изтрити. ' + (note || why(e)); return drawSync(); } }
   const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
-window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan' || s === 'done' || s === 'log') { go('home'); return true; } return false; };
+window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan' || s === 'done' || s === 'log' || s === 'prog') { go('home'); return true; } return false; };
 function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
 
 function wire() {
@@ -199,9 +273,11 @@ function wire() {
   for (const b of document.querySelectorAll('[data-kind]')) b.onclick = () => { st.kind = b.dataset.kind; drawHome(); };
   for (const b of document.querySelectorAll('[data-walk]')) b.onclick = () => addWalk(+b.dataset.walk);
   for (const b of document.querySelectorAll('[data-feel]')) b.onclick = () => { st.done = { ...st.done, feel: +b.dataset.feel, u: Date.now() }; saveLog([st.done]); drawDone(); drawHome(); syncSoon(); };
-  const openLog = () => { $('walkmsg').textContent = $('kg2err').textContent = ''; drawLog(); go('log'); }; $('weekcard').onclick = $('tolog').onclick = openLog; $('logback').onclick = () => { drawHome(); go('home'); };
-  $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setKg('kg2', 'kg2err')) drawLog(); };
-  $('glogin').onclick = login; $('logout').onclick = logout; $('syncbtn').onclick = resync; $('wipe').onclick = () => ask(user ? 'Да изтрия ли дневника и теглото ви от това устройство и от Google Drive? Това не може да се върне.' : 'Да изтрия ли дневника и теглото ви от това устройство? Това не може да се върне.', wipe);
+  const openLog = () => { $('walkmsg').textContent = $('kg2err').textContent = $('wmsg').textContent = ''; drawLog(); go('log'); }; $('weekcard').onclick = $('tolog').onclick = openLog; $('logback').onclick = () => { drawHome(); go('home'); };
+  $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setCm() && setKg('kg2', 'kg2err')) drawLog(); };
+  $('toprog').onclick = openProg; $('progback').onclick = () => { drawHome(); go('home'); }; $('progdef').onclick = () => setProg({ ...W.fresh(), time: st.prog.time }); $('ptime').onchange = () => ($('ptime').value ? setProg({ time: $('ptime').value }) : drawProg()); $('pmin').onchange = () => setProg({ minutes: +$('pmin').value }); $('pwalk').onchange = () => setProg({ walk: +$('pwalk').value });
+  $('calgo').onclick = () => toCalendar(false); $('caloff').onclick = () => ask('Да махна ли календара „Сутрешна тренировка“ с всички тренировки в него?', () => toCalendar(true)); $('wconn').onclick = () => withings('connect'); $('wget').onclick = () => withings('data'); $('woff').onclick = () => ask('Да прекъсна ли връзката и да изтрия ли данните от Withings от приложението?', () => withings('disconnect'));
+  $('glogin').onclick = login; $('logout').onclick = logout; $('syncbtn').onclick = resync; $('wipe').onclick = () => ask(user ? 'Да изтрия ли всичко: дневника, програмата, здравните данни, календара на приложението и копието в Google Drive? Това не може да се върне.' : 'Да изтрия ли дневника, програмата и данните за тялото от това устройство? Това не може да се върне.', wipe);
   $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => go('home'); $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => go('home');
   $('fwd').onclick = () => { if (st.i + 1 < st.tl.length) { st.i++; enter(); } else finish(Object.values(st.acc).reduce((a, b) => a + b, 0) > total(st.tl) * .8); }; $('prev').onclick = () => { if (st.phase === 'prep' && st.i) st.i--; enter(); };
   $('quityes').onclick = leave; $('quitno').onclick = () => { $('quit').hidden = true; pause(false); };

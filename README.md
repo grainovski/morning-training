@@ -8,3 +8,5 @@
 - `tools/` са скриптовете, с които е създадена фигурата.
 
 Фигурата е от MakeHuman (CC0), подготвена с данните на VRM Avatar Maker (код MIT, фигури CC0). 3D графика: three.js (MIT).
+
+`server/withings.gs` е мостът към Withings: Google Apps Script в акаунта на потребителя. Инструкцията е в началото на файла. Тестове: `node tests/log.test.mjs`, `plan`, `program`, `withings`.
