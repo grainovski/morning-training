@@ -67,7 +67,6 @@ for n,x in parts.items():
     if nr is None: # hair cards shaded like the scalp under them
         c0=np.array([0,1.64,0.02]); nr=x['pos']-c0; nr/=np.linalg.norm(nr,axis=1,keepdims=True)
     used,inv=np.unique(x['idx'],return_inverse=True); ix=inv.reshape(-1,3); sv=x['src'][used]
-    if n=='body': np.save('/tmp/w/bodyuv.npy',np.c_[x['uv'][used],x['pos'][sv],nr[sv]]); np.save('/tmp/w/bodyix.npy',ix)
     o=np.argsort(-D[sv],1)[:,:4]; w=np.take_along_axis(D[sv],o,1); w/=np.maximum(w.sum(1,keepdims=True),1e-9); w8=np.round(w*255); w8[:,0]+=255-w8.sum(1)
     e=dict(pos=put(x['pos'][sv].astype('<f4')),nrm=put(np.round(nr[sv]*32767).astype('<i2')),uv=put(np.c_[x['uv'][used][:,0],1-x['uv'][used][:,1]].astype('<f4')),idx=put(ix.astype('<u2')),j=put(o.astype(np.uint8)),w=put(w8.astype(np.uint8)))
     if n in('body','lash'): e['blink']=put((x['blink'][sv]*1e5).round().astype('<i2'))
@@ -94,7 +93,7 @@ j=Image.open(TX+'male_casualsuit06.jpg').convert('L').resize((1024,1024)); a=np.
 k=np.clip(1+(lo-hi)/255*.8,.7,1.4); Image.fromarray((np.clip(k[...,None]*np.array([.115,.115,.125]),0,1)*255).astype(np.uint8)).save(OUT+'shorts.jpg',quality=86)
 tint('short04.webp',(.50,.485,.47),'hair.webp',1024,.9,alpha=True)
 tint('eyebrow001.webp',(.33,.30,.28),'brow.webp',512,.8,alpha=True); tint('eyelashes01.webp',(.12,.1,.09),'lash.webp',256,.8,alpha=True)
-i=im(TX+'shoes05.jpg'); Image.fromarray((i*255).astype(np.uint8)).resize((1024,1024)).save('/tmp/w/shoes_src.jpg'); 
+i=im(TX+'shoes05.jpg'); 
 Image.fromarray((im(TX+'eye_blue.jpg')*255).astype(np.uint8)).resize((512,512)).save(OUT+'eyes.jpg',quality=88)
 g=i@np.array([.3,.59,.11],np.float32); sat=i.max(2)-i.min(2); gr=(i[...,1]>i[...,0]+.12)&(i[...,1]>i[...,2]+.10)
 yy,xx=np.mgrid[0:S,0:S]/S; o=np.repeat((np.clip(g,0,1)**1.1*.42+.02)[...,None],3,2)*np.array([.96,1.,1.06]); o=np.where(g[...,None]>.75,o*1.15,o)

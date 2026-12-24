@@ -9,4 +9,13 @@
 
 Фигурата е от MakeHuman (CC0), подготвена с данните на VRM Avatar Maker (код MIT, фигури CC0). 3D графика: three.js (MIT).
 
-`server/withings.gs` е мостът към Withings и (неофициално) към европейския myAir: Google Apps Script в акаунта на потребителя. Инструкцията е в началото на файла. Тестове: `node tests/log.test.mjs`, `plan`, `program`, `withings`.
+`server/withings.gs` е мостът към Withings и (неофициално) към европейския myAir: Google Apps Script в акаунта на потребителя. Инструкцията е в началото на файла.
+
+## Проверки
+- Логика: `for t in tests/*.mjs; do node $t || echo ГРЕШКА $t; done` (7 файла, всеки завършва с код 0).
+- Екрани: `npm i --no-save playwright && npx playwright install chromium`, после `npm run build` и `node tests/browser/<име>.cjs`. `cloud` (вход, Drive, календар, Withings, myAir с имитация) и `e2e` завършват с „грешки []“, `fit` дава `"n":0` за всеки от 7 размера, `dash` и `repeat` правят снимки (папка: `OUT=…`), `timer` сверява таймера с часовника.
+- Движения: `npx esbuild src/test.js --bundle --minify --outfile=test.js`, после `node tools/shots.cjs кадри.jpg 2 300 400 sitStand:0 sitStand:0.5` (нужен е ffmpeg).
+
+## APK
+Ubuntu или WSL: `sudo apt install aapt dalvik-exchange zipalign apksigner libandroid-23-java openjdk-21-jdk-headless`. После `npm run build` и
+`ANDROID_JAR=/usr/lib/android-sdk/platforms/android-23/android.jar KEYSTORE=път/mt.jks KEYPASS=… ./android/build.sh изход.apk`. Преди това се вдига `versionCode` в `android/AndroidManifest.xml`. Ключът не е в хранилището.

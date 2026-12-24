@@ -1,6 +1,7 @@
-import json,gzip,numpy as np,sys
+# Създава фигурата: ASSETS=папка с изходните данни (zip "Изходни данни за фигурата") python3 tools/build.py   Записва в assets/. Нужни са numpy, scipy, pillow.
+import json,gzip,numpy as np,sys,os
 from PIL import Image,ImageFilter
-A='/tmp/w/mh/vrm/web/assets/'; OUT='/tmp/w/app/assets/'
+ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); A=os.environ['ASSETS'].rstrip('/')+'/'; OUT=os.environ.get('OUT',ROOT+'/assets').rstrip('/')+'/'
 T={'f':'<f4','I':'<u4','h':'<i2','H':'<u2'}
 def load(j,b,info=None):
     info=info or json.load(open(A+j)); L=info['layout']; raw=bytearray(gzip.open(A+b).read()); o={}
@@ -69,4 +70,4 @@ def keep(x,mask):
     x=dict(x); x['idx']=x['idx'][mask]; return x
 def sub(x):  # loop-free midpoint subdivision + smoothing keeps silhouettes round
     return x
-exec(open('/tmp/w/s/dress.py').read())
+exec(open(ROOT+'/tools/dress.py').read())
