@@ -109,7 +109,7 @@ function cookies() { return JSON.parse(P.getProperty('MYAIR_COOKIES') || '{}'); 
 function okta(url, o) {
   var c = cookies(), h = o.headers || {}; h.Accept = 'application/json'; var line = Object.keys(c).map(function (k) { return k + '=' + c[k]; }).join('; '); if (line) h.Cookie = line;
   o.headers = h; o.muteHttpExceptions = true; o.followRedirects = false; var r = UrlFetchApp.fetch(url, o), all = r.getAllHeaders(), set = all['Set-Cookie'] || all['set-cookie'] || [];
-  (Array.isArray(set) ? set : [set]).forEach(function (s) { var m = /^\s*(DT|sid)=([^;]+)/i.exec(s); if (m) c[m[1].toLowerCase() === 'dt' ? 'DT' : 'sid'] = m[2]; }); P.setProperty('MYAIR_COOKIES', JSON.stringify(c));
+  (Array.isArray(set) ? set : [set]).forEach(function (s) { var m = /^\s*(DT|sid)=([^;]+)/i.exec(s); if (m) { var k = m[1].toLowerCase() === 'dt' ? 'DT' : 'sid'; if (m[2] === '""') delete c[k]; else c[k] = m[2]; } }); P.setProperty('MYAIR_COOKIES', JSON.stringify(c));
   if (r.getResponseCode() === 429) throw new Error('m-limit'); return r;
 }
 function read(r) { try { return JSON.parse(r.getContentText()) || {}; } catch (x) { throw new Error('m-changed'); } }
