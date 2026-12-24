@@ -1,0 +1,21 @@
+<!doctype html><html lang="bg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><title>Връзка с Withings: Сутрешна тренировка</title>
+<script>
+// Първо кодът се маха от адреса, за да не остане в историята.
+const q = new URLSearchParams(location.search); history.replaceState(null, '', location.pathname);
+</script>
+<style>body{max-width:620px;margin:0 auto;padding:36px 20px;font:19px/1.5 "Segoe UI",Roboto,system-ui,sans-serif;color:#142f40;background:#d6e6ee}h1{line-height:1.15}a{color:#173b52;font-weight:600}</style></head><body>
+<h1>Връзка с Withings</h1><p id="t" role="status">Тази страница приема отговора от Withings. Започнете от дневника в приложението.</p><p><a href="./">Към приложението</a></p>
+<script>
+(async () => {
+  const say = (t) => { document.getElementById('t').textContent = t; }, code = q.get('code'), state = q.get('state'); let w = null;
+  try { w = JSON.parse(localStorage.getItem('mt.withings')); } catch { /* няма започната връзка */ }
+  if (q.get('error')) return say('Withings не даде разрешение. Опитайте отново от дневника в приложението.');
+  if (!code) return;
+  if (!w || !state || w.state !== state || !/^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,200}\/exec$/.test(w.url)) return say('Връзката не е започната от този браузър или е изтекла. Върнете се в приложението и докоснете „Свържи“ отново.');
+  localStorage.removeItem('mt.withings'); say('Свързване…');
+  try {
+    const r = await (await fetch(w.url, { method: 'POST', body: JSON.stringify({ action: 'code', code, state }) })).json(); if (!r.ok) throw new Error(r.error);
+    localStorage.setItem('mt.wdone', String(Date.now())); say('Withings е свързан. Затворете този прозорец и се върнете в приложението.');
+  } catch (e) { say(e.message === 'state' ? 'Заявката е изтекла. Докоснете „Свържи“ в приложението отново.' : 'Withings не прие връзката. Проверете ключовете в скрипта и опитайте отново от приложението.'); }
+})();
+</script></body></html>

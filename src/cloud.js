@@ -51,6 +51,6 @@ export async function dropCalendar(id) { try { await api(`${CALS}/${encodeURICom
 export const BRIDGE = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,200}\/exec$/;
 export async function bridge(url, action, since = 0) {
   if (!BRIDGE.test(url)) throw new Error('bridge'); let r;
-  try { r = await (await fetch(url, { method: 'POST', body: JSON.stringify({ action, since, token, url }) })).json(); } catch { throw new Error('bridge'); }   // без заглавка: текстовата заявка минава без предварителна проверка
+  try { r = await (await fetch(url, { method: 'POST', body: JSON.stringify({ action, since, token }) })).json(); } catch { throw new Error('bridge'); }   // без заглавка: текстовата заявка минава без предварителна проверка
   if (r.error) throw new Error('w-' + r.error); return r;
 }

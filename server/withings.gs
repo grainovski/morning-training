@@ -4,9 +4,11 @@
  * Deploy > New deployment > Web app: Execute as „Me“, Who has access „Anyone“.
  */
 var GOOGLE_CLIENT = '66214747876-u6qscielg88pkqdroc1mlh1p0if395kg.apps.googleusercontent.com', API = 'https://wbsapi.withings.net';
+// Withings се връща на тази страница, защото не приема адреса на скрипта. Същият адрес стои в „Registered URLs“ и трябва да съвпада точно.
+var CALLBACK = 'https://grainovski.github.io/morning-training/withings.html';
 var P = PropertiesService.getScriptProperties();
 
-/** Пуснете веднъж от редактора: дава нужните разрешения . */
+/** Пуснете веднъж от редактора: дава нужните разрешения. */
 function setup() { UrlFetchApp.fetch(API, { muteHttpExceptions: true }); Session.getEffectiveUser().getEmail(); Logger.log('Готово. Сега: Deploy > New deployment > Web app.'); }
 
 function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
@@ -22,11 +24,11 @@ function isOwner(token) {
 
 function doPost(e) {
   try {
-    var q = JSON.parse(e.postData.contents); if (!isOwner(q.token)) return out({ error: 'owner' });
+    var q = JSON.parse(e.postData.contents); if (q.action === 'code') return out(finish(q)); if (!isOwner(q.token)) return out({ error: 'owner' });
     if (q.action === 'connect') {
       if (!P.getProperty('WITHINGS_CLIENT_ID') || !P.getProperty('WITHINGS_CLIENT_SECRET')) return out({ error: 'setup' });
-      var state = Utilities.getUuid(); if (!/^https:\/\/script\.google\.com\/[\w.\/-]+\/exec$/.test(q.url)) return out({ error: 'action' }); P.setProperty('CALLBACK', q.url); CacheService.getScriptCache().put('state', state, 600);
-      return out({ url: 'https://account.withings.com/oauth2_user/authorize2?response_type=code&client_id=' + encodeURIComponent(P.getProperty('WITHINGS_CLIENT_ID')) + '&scope=user.metrics,user.activity&redirect_uri=' + encodeURIComponent(P.getProperty('CALLBACK')) + '&state=' + state });
+      var state = Utilities.getUuid(); CacheService.getScriptCache().put('state', state, 600);
+      return out({ url: 'https://account.withings.com/oauth2_user/authorize2?response_type=code&client_id=' + encodeURIComponent(P.getProperty('WITHINGS_CLIENT_ID')) + '&scope=user.metrics,user.activity&redirect_uri=' + encodeURIComponent(CALLBACK) + '&state=' + state, state: state });
     }
     if (q.action === 'disconnect') { P.deleteProperty('TOKENS'); return out({ ok: true }); }
     if (q.action === 'data') return out(data(Number(q.since) || 0));
@@ -34,12 +36,16 @@ function doPost(e) {
   } catch (x) { return out({ error: /^(login|limit|withings)$/.test(x.message) ? x.message : 'server' }); }
 }
 
-/** Тук Withings връща човека след разрешението. */
-function doGet(e) {
-  var q = (e && e.parameter) || {}; if (!q.code) return page('Мостът към Withings работи.');
-  var c = CacheService.getScriptCache(), s = c.get('state'); if (!s || q.state !== s) return page('Заявката е изтекла. Започнете отново от приложението.');
-  c.remove('state');
-  try { grant({ grant_type: 'authorization_code', code: q.code, redirect_uri: P.getProperty('CALLBACK') }); return page('Withings е свързан. Затворете този прозорец и се върнете в приложението.'); } catch (x) { return page('Withings не прие връзката. Опитайте отново от приложението.'); }
+function doGet() { return page('Мостът към Withings работи.'); }
+
+/**
+ * Разменя кода от Withings. Страницата за връщане няма вход с Google, затова тук пази state:
+ * случаен, даден само на собственика при „Свържи“, за еднократна употреба и валиден 10 минути.
+ */
+function finish(q) {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { var c = CacheService.getScriptCache(), s = c.get('state'); if (!s || typeof q.state !== 'string' || q.state !== s || typeof q.code !== 'string' || !q.code) return { error: 'state' }; c.remove('state'); } finally { lock.releaseLock(); }
+  grant({ grant_type: 'authorization_code', code: q.code, redirect_uri: CALLBACK }); return { ok: true };
 }
 
 function grant(o) {

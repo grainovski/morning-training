@@ -10,5 +10,5 @@ fs.mkdirSync('dist', { recursive: true }); const out = page({}, ''); fs.writeFil
 // docs: вариантът за уеб адрес с вход с Google. Номерът на клиента е в config.json: { "clientId": "….apps.googleusercontent.com" }; той не е тайна.
 const cfg = fs.existsSync('config.json') ? JSON.parse(fs.readFileSync('config.json')) : {};
 fs.mkdirSync('docs', { recursive: true }); const web = page({ clientId: cfg.clientId ?? '' }, '<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#d6e6ee">');
-fs.writeFileSync('docs/index.html', web); fs.copyFileSync('web/manifest.webmanifest', 'docs/manifest.webmanifest'); fs.copyFileSync('web/privacy.html', 'docs/privacy.html'); fs.copyFileSync('android/res/mipmap-xxxhdpi/icon.png', 'docs/icon.png');
+fs.writeFileSync('docs/index.html', web); fs.copyFileSync('web/manifest.webmanifest', 'docs/manifest.webmanifest'); for (const f of ['privacy.html', 'withings.html']) fs.copyFileSync('web/' + f, 'docs/' + f); fs.copyFileSync('android/res/mipmap-xxxhdpi/icon.png', 'docs/icon.png');
 fs.writeFileSync('docs/sw.js', fs.readFileSync('web/sw.js', 'utf8').replace('VERSION', createHash('sha256').update(web + fs.readFileSync('web/privacy.html')).digest('hex').slice(0, 12)));

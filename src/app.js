@@ -171,7 +171,7 @@ function drawBody() {
   if (bp) rows.push(['Кръвно налягане', `${bp[1]}/${bp[2]} mmHg`, dm(bp[0])]); if (bp?.[3]) rows.push(['Пулс', `${bp[3]} удара в минута`, dm(bp[0])]);
   if (h.steps[td] !== undefined) rows.push(['Крачки днес', h.steps[td].toLocaleString('bg'), '']); if (avg !== null) rows.push(['Крачки на ден', avg.toLocaleString('bg'), 'средно за последните 7 дни с данни']);
   $('health').replaceChildren(...rows.map(([n, v, x]) => { const d = el('div'), dd = el('dd', '', v); if (x) dd.append(el('small', '', x)); d.append(el('dt', '', n), dd); return d; }));
-  $('wget').hidden = $('woff').hidden = !st.wurl; $('wset').open = !st.wurl; if (document.activeElement !== $('wurl')) $('wurl').value = st.wurl; if (!$('wmsg').textContent && h.at) $('wmsg').textContent = `Обновено на ${stamp(h.at)}.`;
+  $('wget').hidden = $('woff').hidden = !st.wurl; if (!st.wurl || !h.at) $('wset').open = true; if (document.activeElement !== $('wurl')) $('wurl').value = st.wurl; if (!$('wmsg').textContent && h.at) $('wmsg').textContent = `Обновено на ${stamp(h.at)}.`;
 }
 const stamp = (t) => { const d = new Date(t); return `${dm(t)} в ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
@@ -211,11 +211,11 @@ async function withings(action) {
   try {
     if (action === 'connect' && !cloud.BRIDGE.test(url)) throw new Error('bridge'); if (action !== 'connect') await ensure(); else if (!cloud.hasToken()) { await ensure(); $('wmsg').textContent = 'Входът е подновен. Докоснете „Свържи“ още веднъж.'; return; }
     const r = await cloud.bridge(url, action, st.health.at);
-    if (action === 'connect') { if (!/^https:\/\/account\.withings\.com\//.test(r.url)) throw new Error('bridge'); if (!win) throw new Error('popup'); win.opener = null; win.location.href = r.url; st.wurl = url; store.set('wurl', url); store.set('wurlAt', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.'; }
+    if (action === 'connect') { if (!/^https:\/\/account\.withings\.com\//.test(r.url)) throw new Error('bridge'); if (!win) throw new Error('popup'); localStorage.setItem('mt.withings', JSON.stringify({ url, state: r.state })); win.opener = null; win.location.href = r.url; st.wurl = url; store.set('wurl', url); store.set('wurlAt', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.'; }
     else if (action === 'disconnect') { st.wurl = ''; st.health = B.empty(); store.set('wurl', ''); store.set('wurlAt', Date.now()); store.set('health', st.health); store.set('healthOff', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Връзката е прекъсната и данните от Withings са изтрити от приложението.'; }
     else { useHealth(r); $('wmsg').textContent = `Обновено на ${stamp(st.health.at)}.`; drawHome(); }
     syncSoon();
-  } catch (e) { win?.close(); $('wmsg').textContent = why(e); } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); }
+  } catch (e) { win?.close(); $('wmsg').textContent = why(e); if (e.message === 'w-login') $('wset').open = true; } finally { for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false; drawBody(); }
 }
 function addWalk(min) {
   const [y, m, d] = $('wdate').value.split('-').map(Number), now = new Date(), t = y ? new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds()).getTime() : NaN;
@@ -284,6 +284,7 @@ function wire() {
   const v = () => { press($('voice'), st.voice); $('voice').textContent = st.voice ? 'Звук: да' : 'Звук: не'; }; v(); $('voice').onclick = () => { st.voice = !st.voice; if (!st.voice) hush(); save(); v(); };
   $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
   addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
+  addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
 }
 async function main() {
