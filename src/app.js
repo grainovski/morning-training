@@ -311,7 +311,7 @@ async function toCalendar(off) {
     await ensure(cloud.CAL); await busy; await sync();   // първо последното състояние от другите устройства, за да не се създаде втори календар
    
     if (off) { await cloud.dropCalendar(st.cal.id); st.cal = { id: '', u: 0, at: Date.now() }; calNote = 'Календарът на приложението е махнат.'; }
-    else { const p = st.prog, stamp = R.calStamp(p, st.reps), reps = st.reps.filter((r) => !r.del && R.differs(r, p)), zone = Intl.DateTimeFormat().resolvedOptions().timeZone, id = await cloud.calendar(st.cal?.id, zone, (have) => W.diff(have, W.events(p, Date.now(), zone, location.origin + location.pathname, reps, have))); st.cal = { id, u: stamp, at: Date.now() }; calNote = 'Готово. Тренировките са в календар „Сутрешна тренировка“.'; }
+    else { const p = st.prog, stamp = R.calStamp(p, st.reps), reps = st.reps.filter((r) => !r.del && R.differs(r, p)), zone = Intl.DateTimeFormat().resolvedOptions().timeZone, id = await cloud.calendar(st.cal?.id, zone, (have) => W.diff(have, W.events(p, Date.now(), zone, cloud.native ? SITE : location.origin + location.pathname, reps, have))); st.cal = { id, u: stamp, at: Date.now() }; calNote = 'Готово. Тренировките са в календар „Сутрешна тренировка“.'; }
     store.set('cal', st.cal); store.set('dirty', true); syncSoon();
   } catch (e) { calNote = e.status === 403 ? 'Google отказа достъп до календара. Проверете дали Google Calendar API е включен в проекта.' : why(e); } finally { calBusy = false; drawProg(); }
 }
@@ -326,11 +326,11 @@ let draft = null;   // поставеният, но още незаписан а
 async function withings(action) {
   let err = '';
   if (action === 'connect') $('wurl').value = draft = cloud.tidy($('wurl').value);
-  const url = action === 'connect' ? draft : st.wurl, bad = cloud.wrong(url), win = action === 'connect' && cloud.hasToken() && !bad ? open('', '_blank') : null; $('wmsg').textContent = 'Свързване…'; for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = true;
+  const url = action === 'connect' ? draft : st.wurl, bad = cloud.wrong(url), win = action === 'connect' && !cloud.native && cloud.hasToken() && !bad ? open('', '_blank') : null; $('wmsg').textContent = 'Свързване…'; for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = true;
   try {
-    if (bad) throw new Error(bad); if (action !== 'connect') await ensure(); else if (!cloud.hasToken()) { await ensure(); $('wmsg').textContent = 'Входът е подновен. Докоснете „Свържи“ още веднъж.'; return; }
+    if (bad) throw new Error(bad); if (action !== 'connect' || cloud.native) await ensure(); else if (!cloud.hasToken()) { await ensure(); $('wmsg').textContent = 'Входът е подновен. Докоснете „Свържи“ още веднъж.'; return; }
     const r = await cloud.bridge(url, action, st.health.at, st.health.sleepAt);
-    if (action === 'connect') { if (!/^https:\/\/account\.withings\.com\//.test(r.url) || !r.state) throw new Error('w-old'); if (!win) throw new Error('popup'); localStorage.setItem('mt.withings', JSON.stringify({ url, state: r.state })); win.opener = null; win.location.href = r.url; st.wurl = url; draft = null; store.set('wurl', url); store.set('wurlAt', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.'; }
+    if (action === 'connect') { if (!/^https:\/\/account\.withings\.com\//.test(r.url) || !r.state) throw new Error('w-old'); if (!win && !cloud.native) throw new Error('popup'); localStorage.setItem('mt.withings', JSON.stringify({ url, state: r.state })); if (cloud.native) window.AndroidApp.open(r.url); else { win.opener = null; win.location.href = r.url; } st.wurl = url; draft = null; store.set('wurl', url); store.set('wurlAt', Date.now()); store.set('dirty', true); $('wmsg').textContent = cloud.native ? 'Разрешете достъпа в браузъра, после докоснете „Към приложението“.' : 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.'; }
     else if (action === 'disconnect') { st.wurl = ''; draft = null; st.health = B.empty(); store.set('wurl', ''); store.set('wurlAt', Date.now()); store.set('health', st.health); store.set('healthOff', Date.now()); store.set('dirty', true); $('wmsg').textContent = 'Връзката е прекъсната и данните от Withings са изтрити от приложението.'; }
     else { sleepErr = r.sleep === null; useHealth(r); $('wmsg').textContent = `Обновено на ${stamp(st.health.at)}.${r.sleep === null ? ' Withings не върна данните за съня. Опитайте по-късно.' : ''}`; drawHome(); }
     syncSoon();
@@ -355,12 +355,13 @@ function addWalk(min) {
 }
 
 // ───────── Вход и синхронизация ─────────
-const WHY = { offline: 'Няма връзка с Google. Проверете интернета и опитайте отново.', denied: 'Входът не беше разрешен.', scope: 'Отбележете и достъпа до данните на приложението в Drive. Без него дневникът не може да се пази в профила ви.', popup: 'Браузърът спря прозореца на Google. Разрешете изскачащите прозорци и опитайте отново.', closed: 'Прозорецът на Google беше затворен. Опитайте отново.', calscope: 'Отбележете и достъпа до календара, за да се запишат тренировките.', other: 'Избрахте друг профил. Излезте от този профил и влезте с другия.', 'u-empty': 'Поставете адреса на скрипта. Той завършва на /exec.', 'u-page': 'Това е адресът за Withings. Тук се поставя адресът на скрипта, който започва с https://script.google.com/ и завършва на /exec.', 'u-dev': 'Това е пробният адрес. Нужен е този, който завършва на /exec, от „Deploy“, „Manage deployments“.', 'u-edit': 'Това е адресът на редактора. Нужен е този, който завършва на /exec, от „Deploy“, „Manage deployments“.', 'u-bad': 'Адресът не е пълен. Трябва да започва с https://script.google.com/ и да завършва на /exec.',
+const WHY = { offline: 'Няма връзка с Google. Проверете интернета и опитайте отново.', denied: 'Входът не беше разрешен.', scope: 'Отбележете и достъпа до данните на приложението в Drive. Без него дневникът не може да се пази в профила ви.', popup: 'Браузърът спря прозореца на Google. Разрешете изскачащите прозорци и опитайте отново.', console: 'Google още не познава това приложение. Настройката в Google Cloud липсва или още не е влязла в сила. Опитайте отново след няколко минути.', nogoogle: 'На този телефон няма услуги на Google. Приложението работи и без вход.', android: 'Android не успя да ви впише. Проверете дали профилът ви в Google е наред в настройките на телефона и опитайте отново.', closed: 'Прозорецът на Google беше затворен. Опитайте отново.', calscope: 'Отбележете и достъпа до календара, за да се запишат тренировките.', other: 'Избрахте друг профил. Излезте от този профил и влезте с другия.', 'u-empty': 'Поставете адреса на скрипта. Той завършва на /exec.', 'u-page': 'Това е адресът за Withings. Тук се поставя адресът на скрипта, който започва с https://script.google.com/ и завършва на /exec.', 'u-dev': 'Това е пробният адрес. Нужен е този, който завършва на /exec, от „Deploy“, „Manage deployments“.', 'u-edit': 'Това е адресът на редактора. Нужен е този, който завършва на /exec, от „Deploy“, „Manage deployments“.', 'u-bad': 'Адресът не е пълен. Трябва да започва с https://script.google.com/ и да завършва на /exec.',
   'w-net': 'Браузърът не стигна до скрипта. Проверете интернета и дали някоя защита или разширение не спира script.google.com.', 'w-page': 'Адресът се отваря, но скриптът не върна данни. Проверете дали достъпът е „Anyone“ и пуснете „setup“ в редактора.', 'w-old': 'Скриптът е със стария код. Поставете новия, после „Deploy“, „Manage deployments“, молива, „New version“ и „Deploy“.', 'w-action': 'Скриптът е със стария код. Поставете новия, после „Deploy“, „Manage deployments“, молива, „New version“ и „Deploy“.', 'w-server': 'Скриптът спря с грешка. Пуснете „setup“ в редактора, разрешете достъпа и опитайте отново.', 'w-withings': 'Withings върна грешка. Опитайте отново след малко.', 'w-owner': 'Скриптът приема само собственика си. Влезте с Google профила, в който е създаден.', 'w-setup': 'В скрипта липсват ключовете от Withings.', 'w-login': 'Withings иска ново разрешение. Отворете „Връзка с Withings“ и докоснете „Свържи“.', 'w-limit': 'Withings ограничи заявките. Опитайте след десет минути.', 'm-setup': 'В скрипта липсват MYAIR_EMAIL и MYAIR_PASSWORD. Добавете ги в „Project Settings“, „Script properties“.', 'm-login': 'myAir не прие имейла или паролата. Проверете ги в „Script properties“, преди да опитате пак, за да не се заключи профилът ви.', 'm-code': 'myAir ви изпрати код по имейл. Въведете го тук до 5 минути.', 'm-badcode': 'Кодът не е верен. Проверете го и опитайте пак.', 'm-late': 'Кодът вече не важи. Докоснете бутона, за да получите нов.', 'm-limit': 'myAir ограничи заявките. Опитайте след час.', 'm-locked': 'Профилът ви в myAir е заключен. Отключете го от сайта на myAir.', 'm-account': 'myAir иска нещо от вас. Влезте в сайта му, приемете новите условия, ако има такива, и опитайте пак.', 'm-down': 'myAir временно не работи. Опитайте по-късно.', 'm-changed': 'myAir отговори неочаквано. Вероятно ResMed е променил сайта и връзката трябва да се поправи.',
   expired: 'Входът изтече. Докоснете „Синхронизирай“.' };
-const why = (e) => WHY[e.message] ?? 'Google не отговори както трябва. Опитайте отново след малко.';
+const why = (e) => (cloud.native && e.message === 'w-owner' ? 'Скриптът не прие приложението. Сложете в него новия код и пуснете „New version“, или влезте с профила, в който е създаден.' : WHY[e.message]) ?? 'Google не отговори както трябва. Опитайте отново след малко.';
+const SITE = 'https://grainovski.github.io/morning-training/';   // адресът на уеб версията, за връзките от приложението за Android
 let busy = null, note = '';
-function drawSync() { $('sync').hidden = $('syncbtn').hidden = !user; if (!user) return; $('syncbtn').disabled = !!busy; const at = store.get('syncAt', 0); $('sync').textContent = busy ? 'Синхронизиране…' : note || (store.get('dirty', false) || !at ? 'Има промени, които още не са в профила ви.' : `Дневникът е синхронизиран на ${dm(at)} в ${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}.`); }
+function drawSync() { $('incard').hidden = !cloud.native || !!user; $('sync').hidden = $('syncbtn').hidden = !user; if (!user) return; $('syncbtn').disabled = !!busy; const at = store.get('syncAt', 0); $('sync').textContent = busy ? 'Синхронизиране…' : note || (store.get('dirty', false) || !at ? 'Има промени, които още не са в профила ви.' : `Дневникът е синхронизиран на ${dm(at)} в ${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}.`); }
 /** Всичко, което се пази в Drive. За единичните стойности печели по-новата промяна. */
 const giveDoc = () => ({ v: 2, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0), cm: st.cm, cmAt: store.get('cmAt', 0), prog: st.prog, cal: st.cal, wurl: st.wurl, wurlAt: store.get('wurlAt', 0), health: st.health, healthOff: store.get('healthOff', 0), air: st.air, airOff: store.get('airOff', 0), reps: st.reps });
 function takeDoc(d) {
@@ -385,29 +386,42 @@ function sync() {
   })();
 }
 /** Праща промените, ако входът още важи; иначе остават на устройството до „Синхронизирай“. */
-function syncSoon() { if (user && cloud.hasToken()) (busy ?? Promise.resolve()).then(sync); }
-/** Дневникът от старото приложение за Android идва в адреса, след #from=. Пази се, докато човекът влезе и реши дали да го добави. */
-const PAST = 'mt.old', SEEN = 'mt.oldDone';
-async function catchOld() {
-  const m = /^#from=([\w-]+)$/.exec(location.hash); if (!m) return; history.replaceState(history.state, '', location.pathname + location.search);
-  try {
-    if (localStorage.getItem(SEEN) === m[1].slice(-40) || m[1].length > 2e6) return; const u = Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-    const d = JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate'))).text()); if (!J.live(J.merge([], Array.isArray(d.log) ? d.log : [])).length) return;
-    const key = m[1].slice(-40); localStorage.setItem(PAST, JSON.stringify({ d, key, asked: past()?.key === key && past().asked }));
-  } catch { /* повреден адрес: старото приложение ще го прати пак */ }
+function syncSoon() { if (user && cloud.hasToken()) (busy ?? Promise.resolve()).then(sync); else quietSync(); }
+/** В приложението за Android достъпът се подновява без прозорец, затова дневникът се синхронизира сам. */
+let quieting = false;
+async function quietSync() {
+  if (!cloud.native || !user || quieting) return; quieting = true; const sub = user.sub;
+  try { if (!cloud.hasToken()) { await cloud.signIn(user.email, '', true); if ((await cloud.me()).sub !== sub || user?.sub !== sub) return cloud.forget(); } await busy; await sync(); } catch { /* остава „Има промени“ и бутонът „Синхронизирай“ */ } finally { quieting = false; }
 }
+/** Отговорът от Withings, върнат от браузъра в приложението за Android. */
+async function withingsBack() {
+  let r, w; try { r = JSON.parse(window.AndroidApp.returned() || 'null'); w = JSON.parse(localStorage.getItem('mt.withings')); } catch { /* непознат отговор */ } if (!r) return; tab('vitals');
+  if (!r.code || !w || r.state !== w.state || !cloud.BRIDGE.test(w.url)) { $('wmsg').textContent = 'Връзката не е започната от това приложение или е изтекла. Докоснете „Свържи“ отново.'; return; }
+  localStorage.removeItem('mt.withings'); $('wmsg').textContent = 'Свързване…'; try { await cloud.bridge(w.url, 'code', 0, 0, r.code, r.state); } catch (e) { $('wmsg').textContent = e.message === 'w-state' ? 'Заявката е изтекла. Докоснете „Свържи“ отново.' : why(e); return; }
+  if (user && st.wurl) withings('data');
+}
+/** Записаното без вход, докато човекът влезе и реши дали да го добави. */
+const PAST = 'mt.old', SEEN = 'mt.oldDone';
 const past = () => { try { const p = JSON.parse(localStorage.getItem(PAST)); return p && J.live(J.merge([], p.d.log)).length ? p : null; } catch { return null; } };
 let asked = false;
-function drawOld() { const p = past(), n = p ? J.live(J.merge([], p.d.log)).length : 0; $('oldnote').hidden = !p; $('oldbox').hidden = !p || !user; $('oldtext').textContent = `От предишното приложение на този телефон: ${n} ${n === 1 ? 'запис' : 'записа'}.`; }
+/** Записаното на телефона без вход (и от версиите до 1.7) се предлага за добавяне след входа. */
+function keepLocal() {
+  const d = {}; for (const k of ['log', 'kg', 'kgAt', 'cm', 'cmAt', 'prog', 'reps']) { const v = read(k, null); if (v !== null) d[k] = v; } const log = J.live(J.merge([], Array.isArray(d.log) ? d.log : [])); if (!log.length) return;
+  const key = `${log.length}.${Math.max(...log.map((e) => e.u))}`; if (localStorage.getItem(SEEN) !== key) localStorage.setItem(PAST, JSON.stringify({ d, key })); asked = false;
+}
+function drawOld() { const p = past(), n = p ? J.live(J.merge([], p.d.log)).length : 0; $('oldbox').hidden = !p || !user; $('oldtext').textContent = n === 1 ? 'На този телефон има 1 запис, направен без вход.' : `На този телефон има ${n} записа, направени без вход.`; }
 /** Пита веднъж при отваряне; после бутонът остава в „Дневник“. */
-function offerOld() { const p = past(); drawOld(); if (!p || !user || asked) return; asked = true; if (!p.asked) { localStorage.setItem(PAST, JSON.stringify({ ...p, asked: true })); ask(`${$('oldtext').textContent} Да ги добавя ли към вашия дневник?`, addOld, 'Добави', true); } }
+function offerOld() {
+  let p = past(); if (p && user) { const have = new Set(st.log.map((e) => e.id)); if (J.live(J.merge([], p.d.log)).every((e) => have.has(e.id))) { localStorage.setItem(SEEN, p.key); localStorage.removeItem(PAST); p = null; } }   // вече са в дневника
+  drawOld(); if (!p || !user || asked) return; asked = true; if (!p.asked) { localStorage.setItem(PAST, JSON.stringify({ ...p, asked: true })); ask(`${$('oldtext').textContent} Да добавя ли записаното към вашия дневник?`, addOld, 'Добави', true); }
+}
 function addOld() {
   const p = past(); if (!p || !user) return; const { log, kg, kgAt, cm, cmAt, prog, reps } = p.d; takeDoc({ log, kg, kgAt, cm, cmAt, prog, reps }); if (!store.set('log', st.log)) return; store.set('dirty', true);
   localStorage.setItem(SEEN, p.key); localStorage.removeItem(PAST); st.kind = today().kind; drawOld(); drawHome(); drawLog(); syncSoon();
 }
 async function login() {
   $('glogin').disabled = true; $('loginerr').textContent = '';
-  try { await cloud.signIn(); const u = await cloud.me(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = today().kind; drawHome(); go('home'); offerOld(); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
+  try { await cloud.signIn(); const u = await cloud.me(); if (cloud.native) keepLocal(); user = u; localStorage.setItem('mt.user', JSON.stringify(u)); loadPrefs(); await sync(); st.kind = today().kind; drawHome(); go('home'); offerOld(); } catch (e) { cloud.forget(); $('loginerr').textContent = why(e); } finally { $('glogin').disabled = false; }
 }
 async function resync() { try { if (!cloud.hasToken()) { await cloud.signIn(user.email); const u = await cloud.me(); if (u.sub !== user.sub) { cloud.forget(); note = 'Избрахте друг профил. Излезте от този профил и влезте с другия.'; return drawSync(); } } await sync(); } catch (e) { note = why(e); drawSync(); } }
 function logout() { draft = null; cloud.forget(); user = null; localStorage.removeItem('mt.user'); loadPrefs(); go('login'); }
@@ -418,7 +432,7 @@ async function wipe() {
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
 
-window.androidBack = () => { if (!$('sounds').hidden) { $('sounds').hidden = true; return true; } const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
+window.androidBack = () => { if (!$('sounds').hidden) { $('sounds').hidden = true; return true; } const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'login' && cloud.native && read('nologin', 0)) { tab('home'); return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
 function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
 
 function wire() {
@@ -447,14 +461,15 @@ function wire() {
   $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
   addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (!$('sounds').hidden) { if (e.code === 'Escape') $('soundok').click(); return; } if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
   addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
-  $('oldgo').onclick = addOld;
+  $('oldgo').onclick = addOld; $('nologin').hidden = !cloud.native; $('nologin').onclick = () => { localStorage.setItem('mt.nologin', '1'); drawHome(); go('home'); }; $('ingo').onclick = () => go('login');
+  if (cloud.native) { for (const a of document.querySelectorAll('a[href="privacy.html"]')) a.href = SITE + 'privacy.html'; window.MTapp.returned = withingsBack; addEventListener('online', quietSync); }
   if (/Android/.test(navigator.userAgent) && !window.AndroidVoice) {   // бутонът „Назад“ на телефона връща екран, вместо да затваря приложението
     addEventListener('click', () => { if (!history.state?.mt) history.pushState({ mt: 1 }, ''); }); addEventListener('popstate', () => { if (history.state?.mt) return; if (window.androidBack()) history.pushState({ mt: 1 }, ''); else history.back(); });
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else if (document.body.dataset.screen === 'home') drawHome(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else { if (document.body.dataset.screen === 'home') drawHome(); if (cloud.native && user && (store.get('dirty', false) || Date.now() - store.get('syncAt', 0) > 9e5)) quietSync(); } });
 }
 async function main() {
-  drawHome(); wire(); go(cloud.enabled && !user ? 'login' : 'home'); if (cloud.enabled) catchOld().then(offerOld); if (cloud.enabled) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
+  drawHome(); wire(); go(cloud.enabled && !user && !(cloud.native && read('nologin', 0)) ? 'login' : 'home'); if (cloud.native) { quietSync(); withingsBack(); } if (cloud.enabled && !cloud.native) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
   try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = $('startnow').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
   S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; drawHome(); requestAnimationFrame(draw);
 }

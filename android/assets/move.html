@@ -1,4 +1,0 @@
-<!doctype html><meta charset="utf-8"><script>
-// Версиите до 1.7 пазеха дневника в това приложение. Оттук се чете веднъж и се предава на уеб версията.
-function old() { const g = (k) => { try { return JSON.parse(localStorage.getItem('mt.' + k)); } catch (e) { return null; } }, d = {}; for (const k of ['log', 'kg', 'kgAt', 'cm', 'cmAt', 'prog', 'reps']) { const v = g(k); if (v !== null) d[k] = v; } return Object.keys(d).length ? JSON.stringify(d) : ''; }
-</script>

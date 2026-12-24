@@ -1,160 +1,166 @@
 package bg.morningtraining;
 
+import android.accounts.Account;
+import android.accounts.AccountManager;
+import android.accounts.AccountManagerCallback;
+import android.accounts.AccountManagerFuture;
+import android.accounts.OperationCanceledException;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
-import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
-import android.content.ServiceConnection;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.IBinder;
-import android.support.customtabs.ICustomTabsCallback;
-import android.support.customtabs.ICustomTabsService;
-import android.util.Base64;
-import android.view.Gravity;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.TextView;
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.zip.DeflaterOutputStream;
-import org.json.JSONTokener;
+import java.io.IOException;
+import java.util.Locale;
+import org.json.JSONException;
+import org.json.JSONObject;
 
-/**
- * Отваря уеб версията на цял екран през браузъра на телефона (Trusted Web Activity). Google не позволява вход във вграден WebView,
- * а тук входът е в истинския браузър. Тренировките от версиите до 1.7 се предават в частта след #, която не се изпраща по мрежата.
- */
-public class MainActivity extends Activity {
-    private static final String SITE = "https://grainovski.github.io/morning-training/", CHROME = "com.android.chrome";
-    private static final String SERVICE = "android.support.customtabs.action.CustomTabsService", TWA = "androidx.browser.trusted.category.TrustedWebActivities";
-    private static final int COLOR = 0xffd6e6ee;
-    private final Handler hand = new Handler();
-    private TextView text;
+/** Показва приложението от файла в assets и му дава гласа на телефона, входа с Google през Android и връщането от Withings. */
+public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
+    private static final String GOOGLE = "com.google", PAGE = "file:///android_asset/index.html";
+    private static final int CHOOSE = 1, CONSENT = 2;
     private WebView web;
-    private ServiceConnection link;
-    private boolean moved, opened;
+    private TextToSpeech tts;
+    private volatile boolean voiceReady;
+    private volatile String returned = "";   // отговорът от Withings, докато страницата го поеме
+    private Ask waiting;   // заявката, която чака избор на профил или съгласие
+
+    /** Една заявка за вход от страницата. */
+    private static class Ask {
+        final int id; final String scope; String email; boolean chosen;
+        Ask(int id, String email, String scope) { this.id = id; this.email = email; this.scope = scope; }
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state != null && state.getBoolean("opened")) { finish(); return; }
-        text = new TextView(this);
-        text.setText("Отваряне…");
-        text.setTextSize(20);
-        text.setTextColor(0xff142f40);
-        text.setGravity(Gravity.CENTER);
-        text.setPadding(48, 48, 48, 48);
-        text.setBackgroundColor(COLOR);
-        setContentView(text);
-        String old = getPreferences(MODE_PRIVATE).getString("old", null);
-        if (old != null || !new File(getApplicationInfo().dataDir, "app_webview").exists()) go(old == null ? "" : old); else readOld();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        tts = new TextToSpeech(this, this);
+        web = new WebView(this);
+        web.setBackgroundColor(0xffd6e6ee);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setTextZoom(100);
+        web.addJavascriptInterface(new Voice(), "AndroidVoice");
+        web.addJavascriptInterface(new Phone(), "AndroidApp");
+        // В приложението се показва само собствената му страница; всичко друго отива в браузъра.
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { if (url.startsWith(PAGE)) return false; browse(url); return true; }
+        });
+        setContentView(web);
+        if (state == null) take(getIntent());
+        web.loadUrl(PAGE);
     }
 
-    /** Чете дневника, който старото приложение пазеше в WebView. Ако не успее до 6 секунди, ще опита пак при следващото отваряне. */
-    private void readOld() {
-        hand.postDelayed(new Runnable() { @Override public void run() { go(""); } }, 6000);
-        try {
-            web = new WebView(this);
-            web.getSettings().setJavaScriptEnabled(true);
-            web.getSettings().setDomStorageEnabled(true);
-            web.getSettings().setAllowFileAccess(true);
-            web.setWebViewClient(new WebViewClient() {
-                @Override public void onPageFinished(WebView v, String url) {
-                    v.evaluateJavascript("old()", new ValueCallback<String>() {
-                        @Override public void onReceiveValue(String r) {
-                            try {
-                                Object o = new JSONTokener(r).nextValue();
-                                if (!(o instanceof String)) return;
-                                String s = ((String) o).isEmpty() ? "" : pack((String) o);
-                                getPreferences(MODE_PRIVATE).edit().putString("old", s).apply();
-                                go(s);
-                            } catch (Exception e) { go(""); }
-                        }
-                    });
-                }
-            });
-            web.loadUrl("file:///android_asset/move.html");
-        } catch (RuntimeException e) { go(""); }
+    // ───────── Връщане от Withings: bgmorningtraining://withings?code=…&state=… Страницата проверява state. ─────────
+    private void take(Intent i) {
+        Uri u = i == null ? null : i.getData();
+        if (u == null || !"bgmorningtraining".equals(u.getScheme()) || !"withings".equals(u.getHost())) return;
+        try { returned = new JSONObject().put("code", u.getQueryParameter("code")).put("state", u.getQueryParameter("state")).toString(); } catch (JSONException e) { returned = ""; }
+        i.setData(null);
+    }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); take(i); if (!returned.isEmpty()) web.evaluateJavascript("window.MTapp && MTapp.returned()", null); }
+
+    private void browse(String url) {
+        if (!url.startsWith("https://")) return;
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); } catch (ActivityNotFoundException e) { /* няма браузър */ }
     }
 
-    private static String pack(String s) throws java.io.IOException {
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        DeflaterOutputStream z = new DeflaterOutputStream(b);
-        z.write(s.getBytes("UTF-8"));
-        z.close();
-        return Base64.encodeToString(b.toByteArray(), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-    }
-
-    private void go(String old) {
-        if (moved || isFinishing()) return;
-        moved = true;
-        final Uri url = Uri.parse(old.isEmpty() ? SITE : SITE + "#from=" + old);
-        final String browser = provider();
-        if (browser == null) { open(url, null, null); return; }
-        // Ако браузърът не отговори, страницата се отваря в него по обикновения начин.
-        hand.postDelayed(new Runnable() { @Override public void run() { open(url, browser, null); } }, 5000);
-        link = new ServiceConnection() {
-            @Override public void onServiceConnected(ComponentName n, IBinder b) {
-                IBinder session = null;
+    // ───────── Вход с Google през профилите на телефона. Паролата остава в Android, приложението получава само временен достъп. ─────────
+    private void token(final Ask a, final boolean quiet) {
+        AccountManager am = AccountManager.get(this);
+        boolean known = false;
+        for (Account x : am.getAccountsByType(GOOGLE)) known |= x.name.equalsIgnoreCase(a.email);
+        if (quiet ? a.email.isEmpty() : !known && !a.chosen) {   // първи вход или профил, който приложението още не вижда
+            if (quiet) { answer(a, null, "closed"); return; }
+            if (!hold(a)) return;
+            Account last = a.email.isEmpty() ? null : new Account(a.email, GOOGLE);
+            try { startActivityForResult(AccountManager.newChooseAccountIntent(last, null, new String[] {GOOGLE}, null, null, null, null), CHOOSE); }
+            catch (ActivityNotFoundException e) { waiting = null; answer(a, null, "nogoogle"); }
+            return;
+        }
+        am.getAuthToken(new Account(a.email, GOOGLE), "oauth2:" + a.scope, null, false, new AccountManagerCallback<Bundle>() {
+            @Override public void run(AccountManagerFuture<Bundle> f) {
                 try {
-                    ICustomTabsService s = ICustomTabsService.Stub.asInterface(b);
-                    s.warmup(0);
-                    Callback c = new Callback();
-                    if (s.newSession(c)) { session = c.asBinder(); s.validateRelationship(c, 2, Uri.parse("https://grainovski.github.io"), null); }
-                } catch (Exception e) { /* остава обикновеното отваряне */ }
-                open(url, browser, session);
+                    Bundle b = f.getResult();
+                    String t = b.getString(AccountManager.KEY_AUTHTOKEN);
+                    Intent ask = b.getParcelable(AccountManager.KEY_INTENT);
+                    if (t != null) answer(a, t, null);
+                    else if (ask == null) answer(a, null, "denied");
+                    else if (quiet) answer(a, null, "closed");
+                    else if (hold(a)) { ask.setFlags(ask.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK); startActivityForResult(ask, CONSENT); }
+                } catch (OperationCanceledException e) { answer(a, null, "denied"); }
+                catch (IOException e) { answer(a, null, "offline"); }
+                catch (Exception e) { answer(a, null, "android:" + e.getMessage()); }
             }
-            @Override public void onServiceDisconnected(ComponentName n) { }
-        };
-        try { if (!bindService(new Intent(SERVICE).setPackage(browser), link, Context.BIND_AUTO_CREATE | Context.BIND_WAIVE_PRIORITY)) open(url, browser, null); }
-        catch (RuntimeException e) { open(url, browser, null); }
+        }, new Handler(Looper.getMainLooper()));
+    }
+    private boolean hold(Ask a) { if (waiting != null) { answer(a, null, "closed"); return false; } waiting = a; return true; }
+
+    @Override protected void onActivityResult(int kind, int result, Intent data) {
+        super.onActivityResult(kind, result, data);
+        Ask a = waiting;
+        if (a == null || kind != CHOOSE && kind != CONSENT) return;
+        waiting = null;
+        if (result != RESULT_OK) { answer(a, null, "closed"); return; }
+        if (kind == CHOOSE) {
+            String name = data == null ? null : data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
+            if (name == null) { answer(a, null, "closed"); return; }
+            a.email = name;
+            a.chosen = true;
+        }
+        token(a, false);
     }
 
-    /** Chrome, ако го има, защото входът с Google в него е най-сигурен; иначе браузърът по подразбиране или друг, който може да показва приложения на цял екран. */
-    private String provider() {
-        PackageManager pm = getPackageManager();
-        List<String> all = new ArrayList<String>();
-        for (ResolveInfo r : pm.queryIntentServices(new Intent(SERVICE).addCategory(TWA), PackageManager.GET_RESOLVED_FILTER)) all.add(r.serviceInfo.packageName);
-        if (all.contains(CHROME)) return CHROME;
-        ResolveInfo d = pm.resolveActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_DEFAULT_ONLY);
-        if (d != null && all.contains(d.activityInfo.packageName)) return d.activityInfo.packageName;
-        return all.isEmpty() ? null : all.get(0);
+    private void answer(Ask a, String token, String error) {
+        try {
+            JSONObject o = new JSONObject().put("email", a.email).put("token", token).put("error", error);
+            web.evaluateJavascript("window.MTapp && MTapp.token(" + a.id + "," + o + ")", null);
+        } catch (JSONException e) { /* само низове, не се случва */ }
     }
 
-    private void open(Uri url, String browser, IBinder session) {
-        if (opened || isFinishing()) return;
-        opened = true;
-        Bundle x = new Bundle();
-        x.putBinder("android.support.customtabs.extra.SESSION", session);
-        Intent i = new Intent(Intent.ACTION_VIEW, url).putExtras(x).putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", COLOR);
-        if (browser != null) i.setPackage(browser);
-        if (session != null) i.putExtra("android.support.customtabs.extra.LAUNCH_AS_TRUSTED_WEB_ACTIVITY", true);
-        try { startActivity(i); }
-        catch (ActivityNotFoundException e) { text.setText("На телефона няма браузър. Инсталирайте Chrome и отворете приложението отново."); opened = false; }
+    private class Phone {
+        @JavascriptInterface public void token(int id, String email, String scope, final boolean quiet) {
+            final Ask a = new Ask(id, email == null ? "" : email, scope);
+            runOnUiThread(new Runnable() { @Override public void run() { MainActivity.this.token(a, quiet); } });
+        }
+        /** Забравя изтекъл или отказан достъп, за да се издаде нов. */
+        @JavascriptInterface public void drop(String token) { AccountManager.get(MainActivity.this).invalidateAuthToken(GOOGLE, token); }
+        @JavascriptInterface public void open(final String url) { runOnUiThread(new Runnable() { @Override public void run() { browse(url); } }); }
+        @JavascriptInterface public String returned() { String r = returned; returned = ""; return r; }
     }
 
-    @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putBoolean("opened", opened); }
-    /** Човекът се е върнал от уеб версията, значи излиза. */
-    @Override protected void onRestart() { super.onRestart(); if (opened) finish(); }
-    @Override protected void onDestroy() {
-        hand.removeCallbacksAndMessages(null);
-        if (link != null) try { unbindService(link); } catch (IllegalArgumentException e) { /* не е било свързано */ }
-        if (web != null) web.destroy();
-        super.onDestroy();
+    // ───────── Глас ─────────
+    @Override public void onInit(int status) {
+        if (status != TextToSpeech.SUCCESS || tts == null) return;
+        int r = tts.setLanguage(new Locale("bg", "BG"));
+        voiceReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED;
     }
 
-    private static class Callback extends ICustomTabsCallback.Stub {
-        @Override public void onNavigationEvent(int e, Bundle x) { }
-        @Override public void extraCallback(String n, Bundle x) { }
-        @Override public void onMessageChannelReady(Bundle x) { }
-        @Override public void onPostMessage(String m, Bundle x) { }
-        @Override public void onRelationshipValidationResult(int r, Uri o, boolean ok, Bundle x) { }
-        @Override public Bundle extraCallbackWithResult(String n, Bundle x) { return null; }
+    private class Voice {
+        @JavascriptInterface public void speak(String text) { if (voiceReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mt"); }
+        @JavascriptInterface public boolean ready() { return voiceReady; }
+        @JavascriptInterface public void stop() { if (voiceReady) tts.stop(); }
     }
+
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.androidBack ? androidBack() : false", new ValueCallback<String>() {
+            @Override public void onReceiveValue(String handled) { if (!"true".equals(handled)) finish(); }
+        });
+    }
+
+    @Override protected void onPause() { super.onPause(); web.onPause(); if (voiceReady) tts.stop(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); }
+    @Override protected void onDestroy() { if (tts != null) tts.shutdown(); web.destroy(); super.onDestroy(); }
 }

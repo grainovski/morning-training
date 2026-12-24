@@ -3,7 +3,8 @@
  * Project Settings > Script properties: WITHINGS_CLIENT_ID, WITHINGS_CLIENT_SECRET. Ключът стои само там.
  * Deploy > New deployment > Web app: Execute as „Me“, Who has access „Anyone“.
  */
-var GOOGLE_CLIENT = '66214747876-u6qscielg88pkqdroc1mlh1p0if395kg.apps.googleusercontent.com', API = 'https://wbsapi.withings.net';
+// Номерът на проекта в Google Cloud: приемат се уеб версията и приложението за Android от същия проект.
+var GOOGLE_CLIENT = /^66214747876-\w+\.apps\.googleusercontent\.com$/, API = 'https://wbsapi.withings.net';
 // Withings се връща на тази страница, защото не приема адреса на скрипта. Същият адрес стои в „Registered URLs“ и трябва да съвпада точно.
 var CALLBACK = 'https://grainovski.github.io/morning-training/withings.html';
 var P = PropertiesService.getScriptProperties();
@@ -19,7 +20,7 @@ function isOwner(token) {
   if (typeof token !== 'string' || !/^[\w.\-]{20,4096}$/.test(token)) return false;
   var r = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
   if (r.getResponseCode() !== 200) return false; var i = JSON.parse(r.getContentText()), me = Session.getEffectiveUser().getEmail();
-  return i.aud === GOOGLE_CLIENT && String(i.email_verified) === 'true' && !!me && String(i.email).toLowerCase() === me.toLowerCase();
+  return GOOGLE_CLIENT.test(i.aud) && String(i.email_verified) === 'true' && !!me && String(i.email).toLowerCase() === me.toLowerCase();
 }
 
 function doPost(e) {

@@ -4,13 +4,18 @@
 const q = new URLSearchParams(location.search); history.replaceState(null, '', location.pathname);
 </script>
 <style>body{max-width:620px;margin:0 auto;padding:36px 20px;font:19px/1.5 "Segoe UI",Roboto,system-ui,sans-serif;color:#142f40;background:#d6e6ee}h1{line-height:1.15}a{color:#173b52;font-weight:600}</style></head><body>
-<h1>Връзка с Withings</h1><p id="t" role="status">Тази страница приема отговора от Withings. Започнете от дневника в приложението.</p><p><a href="./">Към приложението</a></p>
+<h1>Връзка с Withings</h1><p id="t" role="status">Тази страница приема отговора от Withings. Започнете от дневника в приложението.</p><p><a id="b" href="./">Към приложението</a></p>
 <script>
 (async () => {
   const say = (t) => { document.getElementById('t').textContent = t; }, code = q.get('code'), state = q.get('state'); let w = null;
   try { w = JSON.parse(localStorage.getItem('mt.withings')); } catch { /* няма започната връзка */ }
   if (q.get('error')) return say('Withings не даде разрешение. Опитайте отново от дневника в приложението.');
   if (!code) return;
+  // Връзката е започната от приложението за Android: кодът се връща на него и то проверява state.
+  if (!w && state && /Android/.test(navigator.userAgent)) {
+    document.getElementById('b').href = `intent://withings?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}#Intent;scheme=bgmorningtraining;package=bg.morningtraining;end`;
+    return say('Withings даде разрешение. Докоснете „Към приложението“, за да завършите връзката.');
+  }
   if (!w || !state || w.state !== state || !/^https:\/\/script\.google\.com\/(macros|a\/macros\/[\w.-]+|a\/[\w.-]+\/macros)\/s\/[\w-]{20,200}\/exec$/.test(w.url)) return say('Връзката не е започната от този браузър или е изтекла. Върнете се в приложението и докоснете „Свържи“ отново.');
   localStorage.removeItem('mt.withings'); say('Свързване…');
   try {
