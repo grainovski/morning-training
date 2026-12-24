@@ -48,9 +48,18 @@ export async function calendar(id, zone, plan) {
 export async function dropCalendar(id) { try { await api(`${CALS}/${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch (e) { if (!gone(e)) throw e; } }
 
 // ───────── Мост към Withings: скрипт в Google акаунта на самия човек ─────────
-export const BRIDGE = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]{20,200}\/exec$/;
+export const BRIDGE = /^https:\/\/script\.google\.com\/(macros|a\/macros\/[\w.-]+|a\/[\w.-]+\/macros)\/s\/[\w-]{20,200}\/exec$/;
+/** Поставеният текст → чист адрес: без интервали, параметри и номер на профил (/u/0/). */
+export const tidy = (t) => t.replace(/\s+/g, '').replace(/[?#].*$/, '').replace(/\/macros\/u\/\d+\//, '/macros/').replace(/\/+$/, '');
+/** Какво не е наред с адреса; празно, ако е правилен. */
+export const wrong = (u) => (!u ? 'u-empty' : BRIDGE.test(u) ? '' : /github\.io/.test(u) ? 'u-page' : /\/dev$/.test(u) ? 'u-dev' : /script\.google\.com\/.*(\/edit|\/home|\/projects)/.test(u) ? 'u-edit' : 'u-bad');
 export async function bridge(url, action, since = 0) {
-  if (!BRIDGE.test(url)) throw new Error('bridge'); let r;
-  try { r = await (await fetch(url, { method: 'POST', body: JSON.stringify({ action, since, token }) })).json(); } catch { throw new Error('bridge'); }   // без заглавка: текстовата заявка минава без предварителна проверка
-  if (r.error) throw new Error('w-' + r.error); return r;
+  const bad = wrong(url); if (bad) throw new Error(bad); let r, text;
+  // без заглавка: текстовата заявка минава без предварителна проверка от браузъра
+  try { r = await fetch(url, { method: 'POST', credentials: 'omit', body: JSON.stringify({ action, since, token }) }); text = await r.text(); } catch {
+    // браузърът не казва защо; пробна заявка различава недостъпен адрес от страница за грешка
+    let up = false; try { await fetch(url, { mode: 'no-cors', credentials: 'omit' }); up = true; } catch { /* няма достъп */ } throw new Error(up ? 'w-page' : 'w-net');
+  }
+  try { r = JSON.parse(text); } catch { throw new Error('w-page'); }
+  if (!r || typeof r !== 'object') throw new Error('w-page'); if (r.error) throw new Error('w-' + r.error); return r;
 }
