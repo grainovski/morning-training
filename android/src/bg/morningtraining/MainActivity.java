@@ -40,6 +40,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private class Voice {
         @JavascriptInterface public void speak(String text) { if (voiceReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "mt"); }
+        @JavascriptInterface public boolean ready() { return voiceReady; }
         @JavascriptInterface public void stop() { if (voiceReady) tts.stop(); }
     }
 

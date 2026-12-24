@@ -4,6 +4,7 @@
 - `npm install && npm run build` създава `dist/index.html`: един файл, който работи без интернет.
 - Същата команда създава и `docs/`: вариантът за уеб адрес (GitHub Pages) с вход с Google. Номерът на Google клиента се записва в `config.json` като `{ "clientId": "…" }`. Той не е тайна.
 - `src/log.js` е дневникът, калориите и седмичната оценка, `src/cloud.js` е входът с Google и записът в скритата папка на приложението в Drive на всеки потребител.
+- `src/music.js` съчинява и свири музиката на място (Web Audio, без записи и чужди мелодии): видът зависи от упражнението, а темпото от продължителността на едно повторение. `src/cheer.js` са насърчителните реплики и моментите им. Гласът е на устройството; без български глас остават надпис и звънче.
 - `android/build.sh` сглобява APK от `dist/index.html`. За обновяване върху вече инсталирано приложение е нужен същият ключ за подпис.
 - `tools/` са скриптовете, с които е създадена фигурата.
 
@@ -12,8 +13,8 @@
 `server/withings.gs` е мостът към Withings и (неофициално) към европейския myAir: Google Apps Script в акаунта на потребителя. Инструкцията е в началото на файла.
 
 ## Проверки
-- Логика: `for t in tests/*.mjs; do node $t || echo ГРЕШКА $t; done` (7 файла, всеки завършва с код 0).
-- Екрани: `npm i --no-save playwright && npx playwright install chromium`, после `npm run build` и `node tests/browser/<име>.cjs`. `cloud` (вход, Drive, календар, Withings, myAir с имитация) и `e2e` завършват с „грешки []“, `fit` дава `"n":0` за всеки от 7 размера, `dash` и `repeat` правят снимки (папка: `OUT=…`), `timer` сверява таймера с часовника.
+- Логика: `for t in tests/*.mjs; do node $t || echo ГРЕШКА $t; done` (8 файла, всеки завършва с код 0).
+- Екрани: `npm i --no-save playwright && npx playwright install chromium`, после `npm run build` и `node tests/browser/<име>.cjs`. `cloud` (вход, Drive, календар, Withings, myAir с имитация) и `e2e` завършват с „грешки []“, `fit` дава `"n":0` за всеки от 7 размера, `dash` и `repeat` правят снимки (папка: `OUT=…`), `timer` сверява таймера с часовника, `sound` мери музиката и проверява репликите с глас и без глас.
 - Движения: `npx esbuild src/test.js --bundle --minify --outfile=test.js`, после `node tools/shots.cjs кадри.jpg 2 300 400 sitStand:0 sitStand:0.5` (нужен е ffmpeg).
 
 ## APK

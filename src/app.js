@@ -7,6 +7,8 @@ import * as B from './body.js';
 import * as W from './program.js';
 import * as C from './charts.js';
 import * as R from './repeat.js';
+import * as M from './music.js';
+import * as Ch from './cheer.js';
 import * as cloud from './cloud.js';
 import { sample, cycle, mirror, lerpPose } from './poses.js';
 
@@ -16,7 +18,7 @@ let user = cloud.enabled ? read('user', null) : null;   // влезлият с G
 const own = (k) => (user ? `u.${user.sub}.` : '') + k;
 const store = { get: (k, d) => read(own(k), d), set(k, v) { try { localStorage.setItem('mt.' + own(k), JSON.stringify(v)); return true; } catch { return false; } } };
 const st = { main: [], tl: [], i: 0, t: 0, playing: false, shown: null, view: 0 };
-function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), air: B.cleanAir(store.get('air', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []), reps: R.mergeReps(store.get('reps', []), [], Date.now()), rep: null }); st.kind = today().kind; }
+function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), music: store.get('music', store.get('voice', true)), cheer: store.get('cheer', store.get('voice', true)), vol: [1, 2, 3].includes(store.get('vol', 2)) ? store.get('vol', 2) : 2, kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), air: B.cleanAir(store.get('air', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []), reps: R.mergeReps(store.get('reps', []), [], Date.now()), rep: null }); st.kind = today().kind; }
 /** Предложението за днес: първо почивката след силов ден, после седмичната програма. */
 function today() {
   const now = Date.now(), a = J.suggest(st.log, now), p = todayRep(); if (p) { const [, m, d] = R.ymd(p.src).split('-'); return { kind: p.kind, text: `Повторение на тренировката от ${d}.${m}.${p.kind === 'power' && a.kind === 'tai' && !J.live(st.log).some((e) => e.str && J.dayOf(e.id) === J.dayOf(now)) ? ' Мускулите може още да почиват от предишната силова. Ако усещате умора, отменете я.' : ''}` }; } if (a.kind === 'tai' || !st.prog) return a; const k = st.prog.days[(new Date(now).getDay() + 6) % 7];
@@ -29,11 +31,33 @@ let S = null, thumbs = {};
 const animOf = (id) => INFO[id].use ?? id;
 
 // ───────── Звук и глас ─────────
-let ac = null;
-const beep = (f = 880, d = .12, v = .18) => { if (!st.voice) return; try { ac ??= new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d); } catch { /* няма звук */ } };
+let ac = null, band = null, talk = 0;   // talk: докога се говори
+/** Браузърът пуска звук само след докосване, затова се вика от бутоните. */
+function audio() { ac ??= new AudioContext(); if (ac.state !== 'running') ac.resume().catch(() => {}); return ac; }
+const ping = (f, d, v, at = 0) => { try { const c = audio(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime + at; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(c.destination); o.start(t); o.stop(t + d); } catch { /* няма звук */ } };
+const beep = (f = 880, d = .12, v = .18) => { if (st.voice) ping(f, d, v); };
 const bg = () => window.speechSynthesis?.getVoices().find((v) => v.lang.toLowerCase().startsWith('bg'));
-function say(text) { if (!st.voice) return; if (window.AndroidVoice) return window.AndroidVoice.speak(text); const v = bg(); if (!v) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = .98; speechSynthesis.speak(u); }
-const hush = () => { window.AndroidVoice?.stop(); window.speechSynthesis?.cancel(); };
+const canTalk = () => (window.AndroidVoice ? window.AndroidVoice.ready?.() !== false : !!bg());
+function speak(text) {
+  if (!canTalk()) return false; const sec = .6 + text.length * .075; talk = performance.now() + sec * 1000; band?.duck(sec);
+  if (window.AndroidVoice) window.AndroidVoice.speak(text); else { const v = bg(), u = new SpeechSynthesisUtterance(text); speechSynthesis.cancel(); u.voice = v; u.lang = v.lang; u.rate = .98; speechSynthesis.speak(u); } return true;
+}
+const say = (text) => { if (st.voice) speak(text); };
+const hush = () => { talk = 0; window.AndroidVoice?.stop(); window.speechSynthesis?.cancel(); };
+const VOL = [0, .3, .6, 1];
+/** Пуска музиката за сегашното упражнение или я спира, според състоянието. В почивката е без ударни. */
+function tune(phase = 0) {
+  try {
+    if (!st.music || st.mode !== 'run' || !st.playing || st.paused) return band?.stop(); const c = audio(); if (!band) { band = M.player(c); band.volume(VOL[st.vol]); }
+    const s = step(), a = EX[animOf(s.id)]; band.play(M.compose({ id: s.id, g: INFO[s.id].g, cycle: cycle(a.keys) / (INFO[s.id].slow ?? 1), round: s.round, day: R.ymd(st.at) }), { full: st.phase === 'work', phase });
+  } catch { band = null; /* без музика тренировката продължава */ }
+}
+const told = []; let cheerOff = 0;
+/** Насърчаване: винаги с надпис; с глас, ако устройството има български, иначе със звънче. */
+function cheer(when) {
+  if (!st.cheer) return; const text = Ch.pick(Ch.toneOf(M.styleOf(step().id, INFO[step().id].g)), when, told); $('cheer').textContent = text; $('cheer').hidden = false; clearTimeout(cheerOff); cheerOff = setTimeout(() => { $('cheer').hidden = true; }, 3600);
+  if (performance.now() >= talk && !speak(text)) { band?.duck(.5); ping(784, .35, .09); ping(1175, .5, .07, .13); }
+}
 let lock = null; const awake = async (on) => { try { if (on) lock = await navigator.wakeLock?.request('screen'); else { await lock?.release(); lock = null; } } catch { /* не се поддържа */ } };
 
 // ───────── Сцена ─────────
@@ -158,9 +182,9 @@ function drawPlan() {
 // ───────── Изпълнение ─────────
 const step = () => st.tl[st.i], fmt = (s) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 function preview(id) { st.mode = 'preview'; st.playing = false; st.paused = false; flip = false; go('player'); showEx(id); fillInfo(id); $('phase').textContent = 'Преглед'; $('count').textContent = ''; $('unit').textContent = ''; document.body.dataset.mode = 'preview'; $('bar').style.width = 0; $('left').textContent = ''; $('next').textContent = ''; $('player').dataset.phase = 'preview'; }
-function start() { st.mode = 'run'; st.acc = { warm: 0, main: 0, tai: 0, stretch: 0 }; st.at = Date.now(); document.body.dataset.mode = 'run'; st.i = 0; st.playing = true; go('player'); awake(true); beep(1, .01, .001); enter(); }
-function enter() { st.t = 0; st.phase = 'prep'; st.side = false; flip = false; st.paused = false; st.lastBeep = null; if (st.i === 1) $('hint').classList.add('gone'); st.shown = null; showEx(step().id); fillInfo(step().id); refresh();
-  const s = step(), first = s.part !== st.tl[st.i - 1]?.part; say(`${first && s.part === 'Разтягане' ? 'Време е за разтягане. ' : first && s.part === 'Тай Чи' ? 'Сега бавно и плавно. ' : ''}${st.i ? 'Следва' : 'Започваме с'} ${INFO[s.id].n}. ${INFO[s.id].s[0]}`); }
+function start() { st.mode = 'run'; st.acc = { warm: 0, main: 0, tai: 0, stretch: 0 }; st.at = Date.now(); document.body.dataset.mode = 'run'; st.i = 0; st.playing = true; go('player'); awake(true); st.paused = false; try { audio(); } catch { /* няма звук */ } enter(); }
+function enter() { st.t = 0; st.phase = 'prep'; st.side = false; flip = false; st.paused = false; st.lastBeep = null; st.cued = 0; $('cheer').hidden = true; if (st.i === 1) $('hint').classList.add('gone'); st.shown = null; showEx(step().id); fillInfo(step().id); refresh();
+  tune(); const s = step(), first = s.part !== st.tl[st.i - 1]?.part, half = st.cheer && first && s.round === 2 ? 'Половината е зад гърба ви! ' : st.cheer && st.i && st.i + 1 === st.tl.length ? 'Това е последното. ' : ''; say(`${half}${first && s.part === 'Разтягане' ? 'Време е за разтягане. ' : first && s.part === 'Тай Чи' ? 'Сега бавно и плавно. ' : ''}${st.i ? 'Следва' : 'Започваме с'} ${INFO[s.id].n}. ${INFO[s.id].s[0]}`); }
 function fillInfo(id) { const f = INFO[id]; $('name').textContent = f.n; $('musc').textContent = f.m; const ol = $('steps'); ol.replaceChildren(...f.s.map((x) => el('li', '', x))); $('warn').textContent = f.w ?? ''; $('warn').hidden = !f.w; }
 function refresh() {
   const s = step(), rest = st.phase === 'prep', leftS = (rest ? s.prep : s.work) - st.t, f = INFO[s.id];
@@ -174,16 +198,17 @@ function tick(dt) {
   if (st.mode !== 'run' || !st.playing || st.paused) return; const s = step(), f = INFO[s.id]; st.t += dt; st.acc[J.catOf(s.part, st.kind)] += dt; const L = st.phase === 'prep' ? s.prep : s.work, r = Math.ceil(L - st.t);
   if (r <= 3 && r > 0 && r !== st.lastBeep) { st.lastBeep = r; beep(660); }
   if (f.sides && st.phase === 'work' && !st.side && st.t >= L / 2) { st.side = true; flip = true; beep(990, .25); say('Сменете страната'); }
-  if (st.t >= L) { st.lastBeep = null; if (st.phase === 'prep') { st.phase = 'work'; st.t = 0; clock = 0; beep(1040, .35); say('Начало'); } else if (st.i + 1 < st.tl.length) { st.i++; return enter(); } else return finish(); }
+  if (st.phase === 'work') { const q = Ch.cues(L, f.sides); while (st.cued < q.length && st.t >= q[st.cued].at) { if (st.t < q[st.cued].at + 2) cheer(q[st.cued].when); st.cued++; } }
+  if (st.t >= L) { st.lastBeep = null; if (st.phase === 'prep') { st.phase = 'work'; st.t = 0; clock = 0; beep(1040, .35); say('Начало'); tune(); } else if (st.i + 1 < st.tl.length) { st.i++; return enter(); } else return finish(); }
   refresh();
 }
-function pause(v = !st.paused) { if (st.mode !== 'run' || !st.playing) return; st.paused = v; if (v) hush(); awake(!v); refresh(); }
-function leave() { hush(); $('quit').hidden = true; if (Object.values(st.acc).reduce((a, b) => a + b, 0) >= J.MIN_SEC) return finish(false); st.playing = false; awake(false); go('plan'); }
+function pause(v = !st.paused) { if (st.mode !== 'run' || !st.playing) return; st.paused = v; if (v) hush(); awake(!v); tune(clock); refresh(); }
+function leave() { hush(); $('quit').hidden = true; if (Object.values(st.acc).reduce((a, b) => a + b, 0) >= J.MIN_SEC) return finish(false); st.playing = false; tune(); awake(false); go('plan'); }
 const mins = (sec) => Math.max(1, Math.round(sec / 60)), KIND = { power: 'Силова тренировка', tai: 'Лека Тай Чи програма', walk: 'Разходка' }, LVL = { easy: 'леко', mid: 'умерено' }, FEEL = ['', 'беше лесно', 'беше точно', 'беше трудно'];
 const kcalText = (mm) => { const k = J.kcalOf(mm, st.kg); return k ? `около ${k} ккал` : ''; };
 function saveLog(entries) { st.log = J.merge(st.log, entries); const ok = store.set('log', st.log); store.set('dirty', true); return ok; }
 function finish(full = true) {
-  st.playing = false; awake(false); if (full) { beep(784, .2); setTimeout(() => beep(1046, .4), 200); say('Браво! Тренировката приключи.'); }
+  st.playing = false; band?.stop(full ? 1.6 : .4); awake(false); if (full) { beep(784, .2); setTimeout(() => beep(1046, .4), 200); say('Браво! Тренировката приключи.'); }
   const plan = st.tl.filter((t) => J.catOf(t.part, st.kind) === 'main').reduce((a, t) => a + t.prep + t.work, 0), secs = Object.values(st.acc).reduce((a, b) => a + b, 0);
   st.done = secs >= J.MIN_SEC ? J.entryOf({ at: st.at, kind: st.kind, level: st.level, kit: st.kind === 'tai' ? [] : st.kit, acc: st.acc, planMain: plan, full, ex: { n: st.minutes, m: [...st.main], s: { ...st.soft } } }) : null;
   st.saved = st.done ? saveLog([st.done]) : true; if (st.kind === 'tai') store.set('recentTai', st.main); else { store.set('recent', st.main); store.set('recentSoft', Object.values(st.soft)); }
@@ -372,7 +397,8 @@ async function wipe() {
   const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
-window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
+
+window.androidBack = () => { if (!$('sounds').hidden) { $('sounds').hidden = true; return true; } const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
 function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
 
 function wire() {
@@ -393,9 +419,13 @@ function wire() {
   $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => { dropRep(); drawHome(); go('setup'); }; $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => tab('home');
   $('fwd').onclick = () => { if (st.i + 1 < st.tl.length) { st.i++; enter(); } else finish(Object.values(st.acc).reduce((a, b) => a + b, 0) > total(st.tl) * .8); }; $('prev').onclick = () => { if (st.phase === 'prep' && st.i) st.i--; enter(); };
   $('quityes').onclick = leave; $('quitno').onclick = () => { $('quit').hidden = true; pause(false); };
-  const v = () => { press($('voice'), st.voice); $('voice').textContent = st.voice ? 'Звук: да' : 'Звук: не'; }; v(); $('voice').onclick = () => { st.voice = !st.voice; if (!st.voice) hush(); store.set('voice', st.voice); v(); };
+  const v = () => { for (const [k, t] of [['voice', 'Указания'], ['cheers', 'Насърчаване'], ['music', 'Музика']]) { const on = st[k === 'cheers' ? 'cheer' : k]; press($(k), on); $(k).textContent = `${t}: ${on ? 'да' : 'не'}`; } for (const b of document.querySelectorAll('[data-vol]')) { press(b, +b.dataset.vol === st.vol); b.disabled = !st.music; } $('sound').textContent = st.voice || st.cheer || st.music ? 'Звук' : 'Без звук'; };
+  const flip = (k, after) => () => { st[k] = !st[k]; store.set(k, st[k]); v(); after?.(); }; v();
+  $('voice').onclick = flip('voice', () => { if (!st.voice) hush(); }); $('cheers').onclick = flip('cheer', () => { if (!st.cheer) $('cheer').hidden = true; }); $('music').onclick = flip('music', () => tune(clock));
+  for (const b of document.querySelectorAll('[data-vol]')) b.onclick = () => { st.vol = +b.dataset.vol; store.set('vol', st.vol); band?.volume(VOL[st.vol]); v(); };
+  $('sound').onclick = () => { v(); $('novoice').hidden = canTalk(); $('sounds').hidden = false; $('soundok').focus(); }; $('soundok').onclick = () => { $('sounds').hidden = true; $('sound').focus(); };
   $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
-  addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
+  addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (!$('sounds').hidden) { if (e.code === 'Escape') $('soundok').click(); return; } if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
   addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else if (document.body.dataset.screen === 'home') drawHome(); });
 }
@@ -404,4 +434,4 @@ async function main() {
   try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = $('startnow').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
   S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; drawHome(); requestAnimationFrame(draw);
 }
-window.MT = { st, expire: () => cloud.forget(), S: () => S, start, finish, step: (dt) => tick(dt), EX, INFO }; main();
+window.MT = { st, audio: () => ({ ac, band }), expire: () => cloud.forget(), S: () => S, start, finish, step: (dt) => tick(dt), EX, INFO }; main();
