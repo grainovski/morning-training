@@ -6,6 +6,7 @@ import * as J from './log.js';
 import * as B from './body.js';
 import * as W from './program.js';
 import * as C from './charts.js';
+import * as R from './repeat.js';
 import * as cloud from './cloud.js';
 import { sample, cycle, mirror, lerpPose } from './poses.js';
 
@@ -15,12 +16,14 @@ let user = cloud.enabled ? read('user', null) : null;   // влезлият с G
 const own = (k) => (user ? `u.${user.sub}.` : '') + k;
 const store = { get: (k, d) => read(own(k), d), set(k, v) { try { localStorage.setItem('mt.' + own(k), JSON.stringify(v)); return true; } catch { return false; } } };
 const st = { main: [], tl: [], i: 0, t: 0, playing: false, shown: null, view: 0 };
-function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), air: B.cleanAir(store.get('air', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []) }); st.kind = today().kind; }
+function loadPrefs() { Object.assign(st, { kit: store.get('kit', []), minutes: store.get('minutes', 15), level: store.get('level', 'mid'), voice: store.get('voice', true), kg: store.get('kg', null), cm: store.get('cm', null), prog: W.cleanProgram(store.get('prog', null)), health: B.cleanHealth(store.get('health', null)), air: B.cleanAir(store.get('air', null)), cal: store.get('cal', null), wurl: store.get('wurl', ''), log: J.merge(store.get('log', []), []), reps: R.mergeReps(store.get('reps', []), [], Date.now()), rep: null }); st.kind = today().kind; }
 /** Предложението за днес: първо почивката след силов ден, после седмичната програма. */
 function today() {
-  const now = Date.now(), a = J.suggest(st.log, now); if (a.kind === 'tai' || !st.prog) return a; const k = st.prog.days[(new Date(now).getDay() + 6) % 7];
+  const now = Date.now(), a = J.suggest(st.log, now), p = todayRep(); if (p) { const [, m, d] = R.ymd(p.src).split('-'); return { kind: p.kind, text: `Повторение на тренировката от ${d}.${m}.${p.kind === 'power' && a.kind === 'tai' && !J.live(st.log).some((e) => e.str && J.dayOf(e.id) === J.dayOf(now)) ? ' Мускулите може още да почиват от предишната силова. Ако усещате умора, отменете я.' : ''}` }; } if (a.kind === 'tai' || !st.prog) return a; const k = st.prog.days[(new Date(now).getDay() + 6) % 7];
   return { power: { kind: 'power', text: 'По седмичната програма днес е силова тренировка.' }, tai: { kind: 'tai', text: 'По седмичната програма днес е леката Тай Чи програма.' }, walk: { kind: 'tai', text: 'По седмичната програма днес е разходка. Ако искате и друго, направете леката Тай Чи програма.' }, rest: { kind: 'tai', text: 'По седмичната програма днес е почивка. Ако искате да се раздвижите, изберете леката Тай Чи програма.' } }[k];
 }
+/** Запазеното за днес повторение, докато още не е направено. */
+function todayRep() { const now = Date.now(), p = R.repOn(st.reps, R.ymd(now)); return p && !J.live(st.log).some((e) => e.kind === p.kind && J.dayOf(e.id) === J.dayOf(now)) ? p : null; }
 loadPrefs();
 let S = null, thumbs = {};
 const animOf = (id) => INFO[id].use ?? id;
@@ -76,9 +79,11 @@ function thumb(id) {
 const TABS = ['home', 'log', 'prog', 'vitals'];
 const go = (id) => { for (const s of ['login', 'home', 'setup', 'plan', 'player', 'done', 'log', 'prog', 'vitals']) $(s).hidden = s !== id; document.body.dataset.screen = id; $('nav').hidden = !TABS.includes(id); document.body.toggleAttribute('data-nav', TABS.includes(id)); for (const b of document.querySelectorAll('#nav [data-go]')) if (b.dataset.go === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); scrollTo(0, 0); };
 /** Отваря раздел от менюто с пресни данни. */
-function tab(id) { if (id === 'home') drawHome(); if (id === 'log') { $('walkmsg').textContent = ''; drawLog(); } if (id === 'prog') return openProg(); if (id === 'vitals') { $('kg2err').textContent = $('wmsg').textContent = $('airmsg').textContent = ''; drawBody(); } go(id); }
+function tab(id) { dropRep(); if (id === 'home') drawHome(); if (id === 'log') { $('walkmsg').textContent = $('histmsg').textContent = ''; drawLog(); } if (id === 'prog') return openProg(); if (id === 'vitals') { $('kg2err').textContent = $('wmsg').textContent = $('airmsg').textContent = ''; drawBody(); } go(id); }
 const press = (b, on) => b.setAttribute('aria-pressed', on);
+let kindDay = J.dayOf(Date.now());   // ако приложението стои отворено до другия ден, предложението се обновява
 function drawHome() {
+  const nd = J.dayOf(Date.now()); if (nd !== kindDay && !st.playing) { kindDay = nd; st.kind = today().kind; }
   for (const b of document.querySelectorAll('[data-kit]')) press(b, st.kit.includes(b.dataset.kit)); press($('nokit'), !st.kit.length);
   for (const b of document.querySelectorAll('[data-min]')) press(b, +b.dataset.min === st.minutes); for (const b of document.querySelectorAll('[data-level]')) press(b, b.dataset.level === st.level);
   $('levelnote').textContent = st.level === 'easy' ? '30 секунди работа и 30 секунди почивка.' : '40 секунди работа и 20 секунди почивка.';
@@ -88,13 +93,13 @@ function drawHome() {
 const TODAY = ['неделя', 'понеделник', 'вторник', 'сряда', 'четвъртък', 'петък', 'събота'], MONTH = ['януари', 'февруари', 'март', 'април', 'май', 'юни', 'юли', 'август', 'септември', 'октомври', 'ноември', 'декември'], SHORT = { power: 'Сила', tai: 'Тай Чи', walk: 'Ходене', rest: 'Почивка' };
 /** Днешната тренировка и седмицата: какво е по програма и какво е направено. */
 function drawNow() {
-  const now = Date.now(), d = new Date(now), w = J.week(st.log, now), t = today(), dn = J.dayOf(now), did = J.live(st.log).some((e) => e.kind !== 'walk' && J.dayOf(e.id) === dn), day = TODAY[d.getDay()];
-  $('nowday').textContent = `${day[0].toUpperCase()}${day.slice(1)}, ${d.getDate()} ${MONTH[d.getMonth()]}`; $('nowhead').textContent = `${st.kind === 'tai' ? 'Лека Тай\u00a0Чи' : 'Силова'}, ${st.minutes}\u00a0мин`;
-  $('nowsub').textContent = st.kind === 'tai' ? 'Без уреди, със стол или стена наблизо' : st.kit.length ? `${st.level === 'easy' ? 'Леко' : 'Умерено'}, ${st.kit.map((k) => KIT[k].toLowerCase()).join(', ')}` : `${st.level === 'easy' ? 'Леко' : 'Умерено'}, без уреди`;
+  const now = Date.now(), d = new Date(now), w = J.week(st.log, now), t = today(), dn = J.dayOf(now), did = J.live(st.log).some((e) => e.kind !== 'walk' && J.dayOf(e.id) === dn), day = TODAY[d.getDay()], rep = todayRep(), x = rep && rep.kind === st.kind ? rep : st;
+  $('nowday').textContent = `${day[0].toUpperCase()}${day.slice(1)}, ${d.getDate()} ${MONTH[d.getMonth()]}`; $('nowhead').textContent = `${x.kind === 'tai' ? 'Лека Тай\u00a0Чи' : 'Силова'}, ${x.minutes}\u00a0мин`;
+  $('nowsub').textContent = x.kind === 'tai' ? 'Без уреди, със стол или стена наблизо' : `${x.level === 'easy' ? 'Леко' : 'Умерено'}, ${x.kit.length ? x.kit.map((k) => KIT[k].toLowerCase()).join(', ') : 'без уреди'}`; $('repoff').hidden = x === st;
   $('kindnote').textContent = did && t.kind === st.kind && !/вече/.test(t.text) ? 'Днес вече тренирахте. Ако искате, може още веднъж.' : t.kind === st.kind ? t.text : ''; $('kindnote').hidden = !$('kindnote').textContent;
-  if (S) { $('startnow').disabled = false; $('startnow').textContent = 'Започни'; $('pic').src = thumb(st.kind === 'tai' ? 'tcMane' : st.kit.includes('db') ? 'lateral' : 'splitSquat'); }
-  const a = J.assess(w), days = DAYS.map((_, i) => J.addDays(w.start, i)), doneKind = (x) => ['power', 'tai', 'walk'].find((k) => w.items.some((e) => e.kind === k && J.dayOf(e.id) === x)), plan = st.prog?.days, need = plan?.filter((k) => k !== 'rest').length, n = days.filter(doneKind).length, k = kcalText(w.mm);
-  $('week').textContent = a.text; $('weeksum').textContent = [plan ? (n >= need ? 'Планът за седмицата е изпълнен' : `Активни дни: ${n} от ${need} по програмата`) : `Активни дни: ${n}`, w.sec ? `${Math.round(w.sec / 60)} мин` : '', w.mm ? k : ''].filter(Boolean).join(', ') + '.';
+  if (S) { $('startnow').disabled = false; $('startnow').textContent = 'Започни'; $('pic').src = thumb(x.kind === 'tai' ? 'tcMane' : x.kit.includes('db') ? 'lateral' : 'splitSquat'); }
+  const a = J.assess(w), days = DAYS.map((_, i) => J.addDays(w.start, i)), doneKind = (x) => ['power', 'tai', 'walk'].find((k) => w.items.some((e) => e.kind === k && J.dayOf(e.id) === x)), plan = st.prog || st.reps.length ? days.map((x, i) => R.repOn(st.reps, R.ymd(x))?.kind ?? st.prog?.days[i]) : undefined, need = st.prog && plan.filter((k) => k !== 'rest').length, n = days.filter(doneKind).length, k = kcalText(w.mm);
+  $('week').textContent = a.text; $('weeksum').textContent = [st.prog ? (n >= need ? 'Планът за седмицата е изпълнен' : `Активни дни: ${n} от ${need} по програмата`) : `Активни дни: ${n}`, w.sec ? `${Math.round(w.sec / 60)} мин` : '', w.mm ? k : ''].filter(Boolean).join(', ') + '.';
   $('homedays').replaceChildren(...days.map((x, i) => { const f = doneKind(x), p = f ?? plan?.[i], c = el('span', x === dn ? 'now' : '', DAYS[i]), b = el('b', f ? `did ${f}` : '', !p || p === 'rest' ? '–' : { power: 'Сила', tai: 'Тай', walk: 'Ход' }[p]); b.setAttribute('aria-label', f ? `${SHORT[f]}, направено` : p ? `${SHORT[p]}, по програма` : 'без тренировка'); c.append(b); return c; }));
 }
 const hm = (m) => `${Math.floor(m / 60)} ч ${m % 60} мин`, DAY = 864e5, dayIso = (now, back) => { const d = new Date(now); return iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() - back)); };
@@ -128,6 +133,9 @@ async function refreshAll() {
   finally { dashBusy = false; dashNote = errs.join(' '); $('refresh').disabled = false; drawTiles(); }
 }
 const save = () => { for (const k of ['kit', 'minutes', 'level', 'voice']) store.set(k, st[k]); };
+/** Зарежда запазената тренировка, без да променя обичайния избор на човека. */
+function useRep(p) { Object.assign(st, { rep: p, kind: p.kind, kit: [...p.kit], minutes: p.minutes, level: p.level, main: [...p.main], soft: { ...p.soft } }); drawPlan(); }
+function dropRep() { if (!st.rep) return; st.rep = null; st.kit = store.get('kit', []); st.minutes = store.get('minutes', 15); st.level = store.get('level', 'mid'); }
 function make() {
   st.soft = pickSoft({ recent: store.get('recentSoft', []) });
   st.main = st.kind === 'tai' ? pickTai({ minutes: st.minutes, recent: store.get('recentTai', []) }) : pickMain({ kit: st.kit, minutes: st.minutes, recent: store.get('recent', []) }); drawPlan(); go('plan');
@@ -177,14 +185,37 @@ function saveLog(entries) { st.log = J.merge(st.log, entries); const ok = store.
 function finish(full = true) {
   st.playing = false; awake(false); if (full) { beep(784, .2); setTimeout(() => beep(1046, .4), 200); say('Браво! Тренировката приключи.'); }
   const plan = st.tl.filter((t) => J.catOf(t.part, st.kind) === 'main').reduce((a, t) => a + t.prep + t.work, 0), secs = Object.values(st.acc).reduce((a, b) => a + b, 0);
-  st.done = secs >= J.MIN_SEC ? J.entryOf({ at: st.at, kind: st.kind, level: st.level, kit: st.kind === 'tai' ? [] : st.kit, acc: st.acc, planMain: plan, full }) : null;
+  st.done = secs >= J.MIN_SEC ? J.entryOf({ at: st.at, kind: st.kind, level: st.level, kit: st.kind === 'tai' ? [] : st.kit, acc: st.acc, planMain: plan, full, ex: { n: st.minutes, m: [...st.main], s: { ...st.soft } } }) : null;
   st.saved = st.done ? saveLog([st.done]) : true; if (st.kind === 'tai') store.set('recentTai', st.main); else { store.set('recent', st.main); store.set('recentSoft', Object.values(st.soft)); }
-  $('donehead').textContent = full ? 'Браво! Тренировката приключи.' : 'Спряхте по-рано. И това се брои.'; drawDone(); st.kind = today().kind; drawHome(); go('done'); syncSoon();
+  $('donehead').textContent = full ? 'Браво! Тренировката приключи.' : 'Спряхте по-рано. И това се брои.'; repNote = ''; dropRep(); drawDone(); st.kind = today().kind; drawHome(); go('done'); syncSoon();
 }
 function drawDone() {
   const e = st.done; $('donesum').textContent = !e ? 'Тренировката беше под 3 минути и не е записана в дневника.' : !st.saved ? 'Дневникът не можа да се запише на това устройство.' : `Записано в дневника: ${[`${mins(e.sec)} мин`, LVL[e.level], kcalText(e.mm)].filter(Boolean).join(', ')}.`;
-  $('kgblock').hidden = !!st.kg || !e; for (const b of document.querySelectorAll('[data-feel]')) { press(b, e?.feel === +b.dataset.feel); b.disabled = !e; } $('doneweek').textContent = J.assess(J.week(st.log, Date.now())).text;
+  drawRep(); $('kgblock').hidden = !!st.kg || !e; for (const b of document.querySelectorAll('[data-feel]')) { press(b, e?.feel === +b.dataset.feel); b.disabled = !e; } $('doneweek').textContent = J.assess(J.week(st.log, Date.now())).text;
 }
+
+// ───────── Повторение следващата седмица ─────────
+let repNote = '';
+const WD = ['неделя', 'понеделник', 'вторник', 'сряда', 'четвъртък', 'петък', 'събота'], ddmm = (d) => `${d.slice(8)}.${d.slice(5, 7)}`, wday = (d) => WD[new Date(d + 'T12:00').getDay()], repName = (r) => `${KIND[r.kind]}, ${r.minutes} мин`;
+/** Запазеното повторение на този запис, ако има. */
+const repBy = (e, now = Date.now()) => { const r = R.repOn(st.reps, R.nextWeek(e.id, now)); return r?.src === e.id ? r : null; };
+function drawRep() {
+  const e = st.done, r = e && R.repOf(e, Date.now()); $('repblock').hidden = !r; if (!r) return; const has = repBy(e);
+  $('repgo').textContent = has ? 'Отмени повторението' : 'Повтори тренировката следващата седмица'; $('repmsg').textContent = repNote || (has ? '' : `Същите упражнения, време и натоварване в ${wday(r.day)}, ${ddmm(r.day)}.`);
+}
+function saveRep(r) { st.reps = R.mergeReps(st.reps, [r], Date.now()); store.set('reps', st.reps); store.set('dirty', true); st.kind = today().kind; }
+/** Обновява екраните, а календара само ако в него нещо се променя. show получава кратко съобщение. */
+async function afterRep(r, text, show) {
+  const put = (t) => { repNote = t; show(t); drawHome(); drawRep(); if (!$('log').hidden) drawLog(); if (!$('prog').hidden) drawProg(); }; const cal = user && st.cal?.id && st.prog && R.differs(r, st.prog); put(cal ? `${text} Обновяване на календара…` : text);
+  if (cal) { await toCalendar(false); put(`${text} ${st.cal.u >= R.calStamp(st.prog, st.reps) ? 'И календарът е обновен.' : `Календарът още не е обновен: ${calNote}`}`); } else syncSoon();
+}
+function repeat(e, show) {
+  const now = Date.now(), r = R.repOf(e, now); if (!r) return; const old = R.repOn(st.reps, r.day), save = () => {
+    const plan = R.planned(st.prog, r.day), other = plan && plan !== r.kind ? ` По програма тогава е ${{ power: 'силова тренировка', tai: 'лека Тай Чи', walk: 'разходка', rest: 'почивка' }[plan]}; промяната е само за този ден.` : '', near = R.tight(r, st.prog, st.reps, st.log) ? ' Има силова тренировка и в съседен ден, а мускулите имат нужда от почивка между тях.' : '';
+    saveRep(r); afterRep(r, `Запазена за ${wday(r.day)}, ${ddmm(r.day)}.${other}${near}`, show); };
+  if (old && old.src !== r.src) ask(`За ${ddmm(r.day)} вече е запазена друга тренировка: ${repName(old)}. Да я заменя ли?`, save, 'Замени'); else save();
+}
+function unrepeat(r, show) { saveRep({ ...r, u: Date.now(), del: true }); afterRep(r, `Повторението за ${ddmm(r.day)} е отменено.`, show); }
 
 // ───────── Дневник ─────────
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'], pad = (n) => String(n).padStart(2, '0'), dm = (t) => { const d = new Date(t); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}`; }, iso = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -198,12 +229,14 @@ function drawLog() {
   for (const t of weeks) {
     const x = J.week(st.log, t), s = el('section', 'sec'), h = el('div', 'sech'), ul = el('ul'); h.append(el('h2', '', `${dm(t)} до ${dm(J.addDays(t, 6))}`), el('span', '', [`${Math.round(x.sec / 60)} мин`, kcalText(x.mm)].filter(Boolean).join(', '))); s.append(h); if (t !== w.start) s.append(el('p', 'lead', J.assess(x, true).text));
     for (const e of [...x.items].reverse()) { const li = el('li', 'ent'), d = el('div'), b = el('button', '', 'Изтрий'); d.append(el('strong', '', `${DAYS[(new Date(e.id).getDay() + 6) % 7]}, ${dm(e.id)}: ${KIND[e.kind]}`), el('small', '', [e.sec ? `${mins(e.sec)} мин` : 'без данни за времето', LVL[e.level], e.mm ? kcalText(e.mm) : '', FEEL[e.feel], e.full ? '' : 'непълна'].filter(Boolean).join(', ')));
-      b.setAttribute('aria-label', `Изтрий записа от ${dm(e.id)}`); b.onclick = () => ask(`Да изтрия ли записа от ${dm(e.id)}?`, () => { saveLog([{ id: e.id, u: Date.now(), del: true }]); drawLog(); syncSoon(); }); li.append(d, b); ul.append(li); }
+      b.setAttribute('aria-label', `Изтрий записа от ${dm(e.id)}`); b.onclick = () => ask(`Да изтрия ли записа от ${dm(e.id)}?`, () => { saveLog([{ id: e.id, u: Date.now(), del: true }]); drawLog(); syncSoon(); }); const acts = el('div', 'acts'), has = repBy(e), can = R.repOf(e, now), show = (t) => { $('histmsg').textContent = t; };
+      if (has || can) { const q = el('button', '', has ? 'Отмени повторението' : 'Повтори'); if (!has) q.setAttribute('aria-label', `Повтори тренировката от ${dm(e.id)} следващата седмица`); q.onclick = () => (has ? unrepeat(has, show) : repeat(e, show)); acts.append(q); if (has) d.append(el('small', '', `Запазена за ${ddmm(has.day)}`)); }
+      acts.append(b); li.append(d, acts); ul.append(li); }
     s.append(ul); box.append(s);
   }
   drawSync();
 }
-function ask(text, yes) { $('asktext').textContent = text; $('ask').hidden = false; $('askyes').onclick = () => { $('ask').hidden = true; yes(); }; $('askno').onclick = () => { $('ask').hidden = true; }; $('askno').focus(); }
+function ask(text, yes, label = 'Изтрий') { $('askyes').textContent = label; $('asktext').textContent = text; $('ask').hidden = false; $('askyes').onclick = () => { $('ask').hidden = true; yes(); }; $('askno').onclick = () => { $('ask').hidden = true; }; $('askno').focus(); }
 const bg1 = (n) => String(n).replace('.', ',');
 function setBody(o, at = Date.now()) { for (const [k, v] of Object.entries(o)) { st[k] = v; store.set(k, v); store.set(k + 'At', at); } store.set('dirty', true); }
 function setKg(input, msg) { const v = Math.round(+$(input).value * 10) / 10; if (!B.okKg(v)) { $(msg).textContent = 'Въведете тегло между 35 и 250 кг.'; return false; } if (v !== st.kg) setBody({ kg: v }); $(msg).textContent = 'Записано.'; syncSoon(); return true; }
@@ -235,13 +268,14 @@ const stamp = (t) => { const d = new Date(t); return `${dm(t)} в ${pad(d.getHou
 const DAYNAME = ['Понеделник', 'Вторник', 'Сряда', 'Четвъртък', 'Петък', 'Събота', 'Неделя'], PK = { power: 'Силова', tai: 'Лека Тай Чи', walk: 'Разходка, 30 мин', rest: 'Почивка' };
 const goals = (box, w) => box.replaceChildren(...[['Дни със сила', w.power, J.GOAL.power, ''], ['Дни с равновесие', w.balance, J.GOAL.balance, ''], ['Ходене и Тай Чи', w.minutes, J.GOAL.minutes, ' мин']].map(([n, v, g, u]) => { const d = el('div', 'goal' + (v >= g ? ' ok' : '')), r = el('div'); r.append(el('span', '', n), el('b', '', `${v} от ${g}${u}`)); const i = el('i'); i.style.setProperty('--p', `${Math.min(100, 100 * v / g)}%`); d.append(r, i); return d; }));
 function setProg(o) { calNote = ''; const p = W.cleanProgram({ ...st.prog, ...o, u: Date.now() }); if (!p) return; st.prog = p; st.minutes = p.minutes; store.set('minutes', p.minutes); store.set('prog', p); store.set('dirty', true); st.kind = today().kind; drawProg(); drawHome(); syncSoon(); }
-function openProg() { calNote = ''; if (!st.prog) setProg(W.fresh()); drawProg(); go('prog'); }
+function openProg() { calNote = $('repcal').textContent = ''; if (!st.prog) setProg(W.fresh()); drawProg(); go('prog'); }
 let calNote = '', calBusy = false;
 function drawProg() {
   const p = st.prog, o = W.outcome(p); $('pdays').replaceChildren(...DAYNAME.map((n, i) => { const f = el('div', 'fld'), l = el('label', '', n), s = el('select'); l.htmlFor = s.id = 'pd' + i; for (const k of W.KINDS) { const x = el('option', '', PK[k]); x.value = k; s.append(x); } s.value = p.days[i]; s.onchange = () => { setProg({ days: p.days.map((d, j) => (j === i ? s.value : d)) }); $('pd' + i).focus(); }; f.append(l, s); return f; }));
   $('ptime').value = p.time; $('pmin').value = p.minutes; $('pwalk').value = p.walk; const full = o.power >= J.GOAL.power && o.balance >= J.GOAL.balance, all = full && o.minutes >= J.GOAL.minutes;
   $('pverdict').textContent = all ? 'Програмата покрива препоръките за седмицата.' : full ? 'Силата и равновесието са покрити. Трябва още ходене.' : 'Програмата още не покрива препоръките.'; $('ptip').textContent = o.close ? 'Има силови тренировки в два поредни дни. Оставете поне един ден между тях.' : ''; goals($('pgoals'), o);
-  $('calcard').hidden = !user; if (!user) return; const on = !!st.cal?.id, same = on && st.cal.u === p.u; $('calmsg').textContent = calBusy ? 'Записване в календара…' : calNote || (!on ? 'Тренировките ще се появят в отделен календар „Сутрешна тренировка“ с напомняне 10 минути по-рано. Приложението не вижда другите ви календари.' : same ? 'Календарът отговаря на програмата.' : 'Програмата е променена, но календарът още не е.');
+  const soon = st.reps.filter((r) => !r.del && r.day >= R.ymd(Date.now())); $('repcard').hidden = !soon.length && !$('repcal').textContent; $('replist').replaceChildren(...soon.map((r) => { const f = el('div', 'fld'), b = el('button', 'sub', 'Отмени'); b.setAttribute('aria-label', `Отмени повторението за ${ddmm(r.day)}`); b.onclick = () => unrepeat(r, (t) => { $('repcal').textContent = t; }); f.append(el('span', '', `${wday(r.day)}, ${ddmm(r.day)}: ${repName(r)}`), b); return f; }));
+  $('calcard').hidden = !user; if (!user) return; const on = !!st.cal?.id, same = on && st.cal.u >= R.calStamp(p, st.reps); $('calmsg').textContent = calBusy ? 'Записване в календара…' : calNote || (!on ? 'Тренировките ще се появят в отделен календар „Сутрешна тренировка“ с напомняне 10 минути по-рано. Приложението не вижда другите ви календари.' : same ? 'Календарът отговаря на програмата.' : 'Програмата е променена, но календарът още не е.');
   $('calgo').textContent = on ? 'Обнови календара' : 'Запиши в Google Calendar'; $('calgo').disabled = calBusy; $('caloff').hidden = !on || calBusy;
 }
 /** Вход с нужния достъп; отказва, ако човекът избере друг профил. */
@@ -252,7 +286,7 @@ async function toCalendar(off) {
     await ensure(cloud.CAL); await busy; await sync();   // първо последното състояние от другите устройства, за да не се създаде втори календар
    
     if (off) { await cloud.dropCalendar(st.cal.id); st.cal = { id: '', u: 0, at: Date.now() }; calNote = 'Календарът на приложението е махнат.'; }
-    else { const p = st.prog, zone = Intl.DateTimeFormat().resolvedOptions().timeZone, id = await cloud.calendar(st.cal?.id, zone, (have) => W.diff(have, W.events(p, Date.now(), zone, location.origin + location.pathname))); st.cal = { id, u: p.u, at: Date.now() }; calNote = 'Готово. Тренировките са в календар „Сутрешна тренировка“.'; }
+    else { const p = st.prog, stamp = R.calStamp(p, st.reps), reps = st.reps.filter((r) => !r.del && R.differs(r, p)), zone = Intl.DateTimeFormat().resolvedOptions().timeZone, id = await cloud.calendar(st.cal?.id, zone, (have) => W.diff(have, W.events(p, Date.now(), zone, location.origin + location.pathname, reps, have))); st.cal = { id, u: stamp, at: Date.now() }; calNote = 'Готово. Тренировките са в календар „Сутрешна тренировка“.'; }
     store.set('cal', st.cal); store.set('dirty', true); syncSoon();
   } catch (e) { calNote = e.status === 403 ? 'Google отказа достъп до календара. Проверете дали Google Calendar API е включен в проекта.' : why(e); } finally { calBusy = false; drawProg(); }
 }
@@ -303,10 +337,11 @@ const why = (e) => WHY[e.message] ?? 'Google не отговори както т
 let busy = null, note = '';
 function drawSync() { $('sync').hidden = $('syncbtn').hidden = !user; if (!user) return; $('syncbtn').disabled = !!busy; const at = store.get('syncAt', 0); $('sync').textContent = busy ? 'Синхронизиране…' : note || (store.get('dirty', false) || !at ? 'Има промени, които още не са в профила ви.' : `Дневникът е синхронизиран на ${dm(at)} в ${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}.`); }
 /** Всичко, което се пази в Drive. За единичните стойности печели по-новата промяна. */
-const giveDoc = () => ({ v: 2, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0), cm: st.cm, cmAt: store.get('cmAt', 0), prog: st.prog, cal: st.cal, wurl: st.wurl, wurlAt: store.get('wurlAt', 0), health: st.health, healthOff: store.get('healthOff', 0), air: st.air, airOff: store.get('airOff', 0) });
+const giveDoc = () => ({ v: 2, log: st.log, kg: st.kg, kgAt: store.get('kgAt', 0), cm: st.cm, cmAt: store.get('cmAt', 0), prog: st.prog, cal: st.cal, wurl: st.wurl, wurlAt: store.get('wurlAt', 0), health: st.health, healthOff: store.get('healthOff', 0), air: st.air, airOff: store.get('airOff', 0), reps: st.reps });
 function takeDoc(d) {
   if (!d || typeof d !== 'object') return; st.log = J.merge(st.log, Array.isArray(d.log) ? d.log : []);
   for (const [k, ok] of [['kg', B.okKg], ['cm', B.okCm]]) if (ok(d[k]) && (d[k + 'At'] ?? 0) > store.get(k + 'At', 0)) { st[k] = d[k]; store.set(k, d[k]); store.set(k + 'At', d[k + 'At']); }
+  st.reps = R.mergeReps(st.reps, d.reps, Date.now()); store.set('reps', st.reps);
   const p = W.cleanProgram(d.prog); if (p && p.u > (st.prog?.u ?? 0)) { st.prog = p; store.set('prog', p); st.minutes = p.minutes; store.set('minutes', p.minutes); }
   if (d.cal && typeof d.cal.id === 'string' && (d.cal.at ?? 0) > (st.cal?.at ?? 0)) { st.cal = { id: d.cal.id, u: +d.cal.u || 0, at: +d.cal.at }; store.set('cal', st.cal); }
   if ((d.wurl === '' || cloud.BRIDGE.test(d.wurl)) && (d.wurlAt ?? 0) > store.get('wurlAt', 0)) { st.wurl = d.wurl; store.set('wurl', d.wurl); store.set('wurlAt', d.wurlAt); }
@@ -337,7 +372,7 @@ async function wipe() {
   const p = 'mt.' + own(''); for (const k of Object.keys(localStorage)) if (k.startsWith(p)) localStorage.removeItem(k);
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
-window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan') { go('setup'); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
+window.androidBack = () => { const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
 function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
 
 function wire() {
@@ -349,19 +384,20 @@ function wire() {
   for (const b of document.querySelectorAll('[data-walk]')) b.onclick = () => addWalk(+b.dataset.walk);
   for (const b of document.querySelectorAll('[data-feel]')) b.onclick = () => { st.done = { ...st.done, feel: +b.dataset.feel, u: Date.now() }; saveLog([st.done]); drawDone(); drawHome(); syncSoon(); };
   $('weekcard').onclick = $('tolog').onclick = () => tab('log'); for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => tab(b.dataset.go); $('refresh').onclick = refreshAll;
-  $('startnow').onclick = () => { make(); start(); }; $('change').onclick = () => go('setup'); $('setback').onclick = () => tab('home');
+  $('startnow').onclick = () => { const p = todayRep(); if (p && p.kind === st.kind) useRep(p); else make(); start(); }; $('change').onclick = () => { const p = todayRep(); if (p && p.kind === st.kind) { useRep(p); go('plan'); } else go('setup'); };
+  $('repoff').onclick = () => { const p = todayRep(); if (p) unrepeat(p, () => {}); }; $('repgo').onclick = () => { const h = repBy(st.done), show = () => {}; if (h) unrepeat(h, show); else repeat(st.done, show); }; $('setback').onclick = () => tab('home');
   $('kg1ok').onclick = () => { if (setKg('kg1', 'kg1err')) drawDone(); }; $('kg2ok').onclick = () => { if (setCm() && setKg('kg2', 'kg2err')) { drawBody(); drawHome(); } };
   $('progdef').onclick = () => setProg({ ...W.fresh(), time: st.prog.time }); $('ptime').onchange = () => ($('ptime').value ? setProg({ time: $('ptime').value }) : drawProg()); $('pmin').onchange = () => setProg({ minutes: +$('pmin').value }); $('pwalk').onchange = () => setProg({ walk: +$('pwalk').value });
   $('calgo').onclick = () => toCalendar(false); $('caloff').onclick = () => ask('Да махна ли календара „Сутрешна тренировка“ с всички тренировки в него?', () => toCalendar(true)); $('wurl').oninput = () => { draft = $('wurl').value; }; $('wconn').onclick = () => withings('connect'); $('wget').onclick = () => withings('data'); $('airget').onclick = () => myair('myair'); $('aircodego').onclick = () => myair('myair', $('aircode').value.replace(/\s/g, '') || '0'); $('airoff').onclick = () => ask('Да изтрия ли данните от myAir от приложението, а имейла и паролата от скрипта?', () => myair('myairoff')); $('woff').onclick = () => ask('Да прекъсна ли връзката и да изтрия ли данните от Withings от приложението?', () => withings('disconnect'));
   $('glogin').onclick = login; $('logout').onclick = logout; $('syncbtn').onclick = resync; $('wipe').onclick = () => ask(user ? 'Да изтрия ли всичко: дневника, програмата, здравните данни, календара на приложението и копието в Google Drive? Това не може да се върне.' : 'Да изтрия ли дневника, програмата и данните за тялото от това устройство? Това не може да се върне.', wipe);
-  $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => go('setup'); $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => tab('home');
+  $('make').onclick = make; $('again').onclick = make; $('edit').onclick = () => { dropRep(); drawHome(); go('setup'); }; $('start').onclick = start; $('back').onclick = back; $('play').onclick = () => pause(); $('home2').onclick = () => tab('home');
   $('fwd').onclick = () => { if (st.i + 1 < st.tl.length) { st.i++; enter(); } else finish(Object.values(st.acc).reduce((a, b) => a + b, 0) > total(st.tl) * .8); }; $('prev').onclick = () => { if (st.phase === 'prep' && st.i) st.i--; enter(); };
   $('quityes').onclick = leave; $('quitno').onclick = () => { $('quit').hidden = true; pause(false); };
-  const v = () => { press($('voice'), st.voice); $('voice').textContent = st.voice ? 'Звук: да' : 'Звук: не'; }; v(); $('voice').onclick = () => { st.voice = !st.voice; if (!st.voice) hush(); save(); v(); };
+  const v = () => { press($('voice'), st.voice); $('voice').textContent = st.voice ? 'Звук: да' : 'Звук: не'; }; v(); $('voice').onclick = () => { st.voice = !st.voice; if (!st.voice) hush(); store.set('voice', st.voice); v(); };
   $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
   addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
   addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else if (document.body.dataset.screen === 'home') drawHome(); });
 }
 async function main() {
   drawHome(); wire(); go(cloud.enabled && !user ? 'login' : 'home'); if (cloud.enabled) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));

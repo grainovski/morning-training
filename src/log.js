@@ -8,23 +8,26 @@ export const GOAL = { power: 2, balance: 3, minutes: 150 };
 export const MIN_SEC = 180;   // по-кратки опити не се записват
 
 /** acc = секунди по вид { warm, main, tai, stretch }; planMain = планирани секунди за силовата част. */
-export function entryOf({ at, kind, level, kit, acc, planMain, full }) {
+export function entryOf({ at, kind, level, kit, acc, planMain, full, ex }) {
   const sec = Object.values(acc).reduce((a, b) => a + b, 0), met = (acc.warm ?? 0) * MET.warm + (acc.main ?? 0) * MET[level === 'easy' ? 'easy' : 'mid'] + (acc.tai ?? 0) * MET.tai + (acc.stretch ?? 0) * MET.stretch;
-  return { id: at, kind, level: kind === 'tai' ? 'tai' : level, kit: [...kit], sec: Math.round(sec), mm: +(met / 60).toFixed(1), str: kind === 'power' && (acc.main ?? 0) >= planMain / 2, bal: (acc.tai ?? 0) >= 60, aer: Math.round((acc.tai ?? 0) / 60), full: !!full, feel: 0, u: at };
+  return { id: at, kind, level: kind === 'tai' ? 'tai' : level, kit: [...kit], sec: Math.round(sec), mm: +(met / 60).toFixed(1), str: kind === 'power' && (acc.main ?? 0) >= planMain / 2, bal: (acc.tai ?? 0) >= 60, aer: Math.round((acc.tai ?? 0) / 60), full: !!full, feel: 0, u: at, ...(ex ? { ex } : {}) };
 }
 export const walkOf = (at, min, now) => ({ id: at, kind: 'walk', level: 'walk', kit: [], sec: min * 60, mm: min * MET.walk, str: false, bal: false, aer: min, full: true, feel: 0, u: now });
 
 const num = (x, lo, hi) => typeof x === 'number' && x >= lo && x <= hi;
+/** Упражненията от тренировката, за да може да се повтори: n минути, m силова или Тай Чи част, s леките движения. */
+const cleanEx = (x) => { const id = (v) => typeof v === 'string' && /^[A-Za-z]{2,30}$/.test(v); return x && [15, 18, 20].includes(x.n) && Array.isArray(x.m) && x.m.length && x.m.length < 9 && x.m.every(id) && x.s && ['shoulders', 'trunk', 'qi', 'shift', 'step'].every((k) => id(x.s[k])) ? { n: x.n, m: [...x.m], s: { shoulders: x.s.shoulders, trunk: x.s.trunk, qi: x.s.qi, shift: x.s.shift, step: x.s.step } } : null; };
 /** Приема само познати полета: записите идват от диск или от Drive. */
 export function clean(e) {
   if (typeof e === 'number') return { id: e, kind: 'power', level: 'mid', kit: [], sec: 0, mm: 0, str: true, bal: false, aer: 0, full: true, feel: 0, u: e };   // дневник от версия 1.0 и 1.1: само момент
   if (!e || !num(e.id, 1, 1e14) || !num(e.u, 1, 1e14)) return null; if (e.del) return { id: e.id, u: e.u, del: true };
   if (!['power', 'tai', 'walk'].includes(e.kind) || !num(e.sec, 0, 36000) || !num(e.mm, 0, 6000)) return null;
-  return { id: e.id, kind: e.kind, level: ['easy', 'mid', 'tai', 'walk'].includes(e.level) ? e.level : 'mid', kit: Array.isArray(e.kit) ? e.kit.filter((k) => ['chair', 'db', 'bench'].includes(k)) : [], sec: e.sec, mm: e.mm, str: !!e.str, bal: !!e.bal, aer: num(e.aer, 0, 600) ? e.aer : 0, full: !!e.full, feel: [1, 2, 3].includes(e.feel) ? e.feel : 0, u: e.u };
+  const ex = e.kind === 'walk' ? null : cleanEx(e.ex);
+  return { id: e.id, kind: e.kind, level: ['easy', 'mid', 'tai', 'walk'].includes(e.level) ? e.level : 'mid', kit: Array.isArray(e.kit) ? e.kit.filter((k) => ['chair', 'db', 'bench'].includes(k)) : [], sec: e.sec, mm: e.mm, str: !!e.str, bal: !!e.bal, aer: num(e.aer, 0, 600) ? e.aer : 0, full: !!e.full, feel: [1, 2, 3].includes(e.feel) ? e.feel : 0, u: e.u, ...(ex ? { ex } : {}) };
 }
 /** Обединява два дневника: за всеки запис остава по-новата промяна; изтритото остава изтрито. */
 export function merge(a, b) {
-  const m = new Map(); for (const x of [...a, ...b]) { const e = clean(x); if (!e) continue; const o = m.get(e.id); if (!o || e.u > o.u || (e.u === o.u && e.del)) m.set(e.id, e); }
+  const m = new Map(); for (const x of [...a, ...b]) { const e = clean(x); if (!e) continue; const o = m.get(e.id); if (!o || e.u > o.u || (e.u === o.u && (e.del || (e.ex && !o.ex && !o.del)))) m.set(e.id, e); }
   return [...m.values()].sort((x, y) => x.id - y.id);
 }
 export const live = (log) => log.filter((e) => !e.del);
