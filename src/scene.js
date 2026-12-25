@@ -239,8 +239,15 @@ export async function makeStage(canvas, data, opts = {}) {
   renderer.toneMappingExposure = 1.0;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xa9c6d6);
-  const pm = new THREE.PMREMGenerator(renderer);
-  scene.environment = pm.fromScene(new RoomEnvironment(), 0.03).texture;
+  const light = () => {
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.03).texture;
+  };
+  light();
+  // телефонът може да отнеме графичната памет; отраженията са сметнати в нея и се правят наново
+  canvas.addEventListener('webglcontextrestored', () => {
+    light();
+    opts.restored?.();
+  });
   scene.environmentIntensity = 0.42;
   const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 30);
   const sun = new THREE.DirectionalLight(0xfff0dc, 2.0);

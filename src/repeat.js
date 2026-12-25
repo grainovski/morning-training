@@ -1,4 +1,5 @@
 // Запазени тренировки за повторение: най-много една за ден. Чисти функции.
+import { extra } from './keep.js';
 import { INFO } from './info.js';
 import { fits } from './plan.js';
 import { addDays, weekOf, dayOf } from './log.js';
@@ -10,6 +11,7 @@ export const ymd = (t) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+const KNOWN = 'day kind level kit minutes main soft src u del'.split(' ');
 /** Приема само познати упражнения; del е отмяна, която се пази, за да не се върне от друго устройство. */
 export function cleanRep(r) {
   if (
@@ -32,6 +34,7 @@ export function cleanRep(r) {
   )
     return null;
   return {
+    ...extra(r, KNOWN),
     day: r.day,
     kind: r.kind,
     level: r.level === 'easy' ? 'easy' : 'mid',

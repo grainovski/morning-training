@@ -2,19 +2,25 @@ const ROOT = require('path').resolve(__dirname, '../..'),
   PAGE = require('url').pathToFileURL(ROOT + '/dist/index.html').href,
   OUT = process.env.OUT || require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'mt-'));
 // вход и Drive с имитация на Google (истински клиент още няма)
-const { chromium } = require('playwright');
+const chromium = require('./chrome.cjs');
 const fs = require('fs'),
   http = require('http'),
   path = require('path'),
   assert = require('assert');
 const R = ROOT + '/docs';
+const sha = (t) => require('crypto').createHash('sha256').update(t).digest('base64');
+/** Сменя номера на Google клиента с пробен и контролната сума на този скрипт в защитата на страницата. */
+function withClient(html) {
+  const old = html.match(/<script>(window\.MT_CONFIG=.*?)<\/script>/)[1],
+    now = old.replace(/"clientId":"[^"]*"/, '"clientId":"test.apps.googleusercontent.com"');
+  return html.replace(old, () => now).replace(sha(old), () => sha(now));
+}
 const srv = http.createServer((q, r) => {
   let f = q.url.split('?')[0];
   if (f === '/') f = '/index.html';
   try {
     let d = fs.readFileSync(R + f);
-    if (f === '/index.html')
-      d = d.toString().replace('"clientId":"zzz"', '"clientId":"test.apps.googleusercontent.com"');
+    if (f === '/index.html') d = withClient(d.toString());
     r.writeHead(200, {
       'content-type':
         { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png' }[path.extname(f)] || 'application/json',

@@ -1,4 +1,5 @@
 // Дневник и седмична оценка. Чисти функции, без екран и без мрежа.
+import { extra } from './keep.js';
 // Калории: MET60+ от Older Adult Compendium of Physical Activities 2024 (основа 2,7 мл O2/кг/мин, около 5 ккал на литър O2).
 export const MET = { warm: 3.5, easy: 3.5, mid: 4.3, tai: 3.8, stretch: 2.3, walk: 4.5 };
 export const kcalOf = (metMin, kg) => (kg ? Math.round(((metMin * 2.7 * 5) / 1000) * kg) : null);
@@ -72,7 +73,8 @@ const cleanEx = (x) => {
       }
     : null;
 };
-/** Приема само познати полета: записите идват от диск или от Drive. */
+const KNOWN = 'id kind level kit sec mm str bal aer full feel u ex del'.split(' ');
+/** Проверява познатите полета: записите идват от диск или от Drive. Непознатите минават непроменени. */
 export function clean(e) {
   if (typeof e === 'number')
     return {
@@ -94,6 +96,7 @@ export function clean(e) {
   if (!['power', 'tai', 'walk'].includes(e.kind) || !num(e.sec, 0, 36000) || !num(e.mm, 0, 6000)) return null;
   const ex = e.kind === 'walk' ? null : cleanEx(e.ex);
   return {
+    ...extra(e, KNOWN),
     id: e.id,
     kind: e.kind,
     level: ['easy', 'mid', 'tai', 'walk'].includes(e.level) ? e.level : 'mid',

@@ -43,6 +43,7 @@ async function phone(email, extra, quiet) {
   for (let again = false; ; again = true) {
     const r = await new Promise((ok) => {
       asks.set(++askNo, ok);
+      if (quiet) setTimeout(() => ok({ error: 'closed' }), 60000); // тихата заявка не бива да чака вечно
       window.AndroidApp.token(askNo, email ?? '', scope, !!quiet);
     });
     if (!r.token) {
@@ -57,11 +58,11 @@ async function phone(email, extra, quiet) {
     }
     let i = null;
     try {
-      const t = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+      const t = await http('https://oauth2.googleapis.com/tokeninfo', {
         method: 'POST',
         body: new URLSearchParams({ access_token: r.token }),
       });
-      if (t.status < 500) i = await t.json();
+      if (t.status < 500) i = JSON.parse(t.text);
     } catch {
       /* няма връзка */
     }
@@ -113,8 +114,22 @@ export function signIn(email, extra = '', quiet = false) {
       .requestAccessToken();
   });
 }
-async function api(url, o = {}) {
-  const r = await fetch(url, { ...o, headers: { ...o.headers, Authorization: `Bearer ${token}` } });
+/** Заявка с краен срок, включително за тялото на отговора: увиснала връзка не бива да спира следващите. */
+async function http(url, o = {}, ms = 30000) {
+  const c = new AbortController(),
+    t = setTimeout(() => c.abort(), ms);
+  try {
+    const r = await fetch(url, { ...o, signal: c.signal });
+    return { status: r.status, ok: r.ok, text: await r.text() };
+  } catch {
+    throw new Error(c.signal.aborted ? 'timeout' : 'offline');
+  } finally {
+    clearTimeout(t);
+  }
+}
+/** Заявка към Google с достъпа на човека; връща прочетения отговор. */
+async function api(url, o = {}, ms) {
+  const r = await http(url, { ...o, headers: { ...o.headers, Authorization: `Bearer ${token}` } }, ms);
   if (r.status === 401) {
     if (native) window.AndroidApp.drop(token);
     token = '';
@@ -125,43 +140,49 @@ async function api(url, o = {}) {
     e.status = r.status;
     throw e;
   }
-  return r;
+  return r.text ? JSON.parse(r.text) : null;
 }
 export async function me() {
-  const u = await (await api('https://openidconnect.googleapis.com/v1/userinfo')).json();
+  const u = await api('https://openidconnect.googleapis.com/v1/userinfo');
   if (!u.sub) throw new Error('user');
   return { sub: String(u.sub), email: String(u.email ?? ''), name: String(u.given_name ?? u.name ?? '') };
 }
+const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files',
+  UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files',
+  FIELDS = 'id,md5Checksum';
 const files = async () =>
   (
-    await (
-      await api(
-        `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&orderBy=createdTime&fields=files(id)&q=${encodeURIComponent(`name='${FILE}'`)}`,
-      )
-    ).json()
-  ).files ?? [];
+    await api(
+      `${DRIVE_FILES}?spaces=appDataFolder&orderBy=createdTime&fields=files(${FIELDS})&q=${encodeURIComponent(`name='${FILE}'`)}`,
+    )
+  )?.files ?? [];
+/** Контролната сума на дневника в Drive: по нея личи дали друго устройство го е променило. */
+export const sum = async () => (await files())[0]?.md5Checksum;
 export async function read() {
-  const ids = (await files()).map((f) => f.id),
+  const all = await files(),
     docs = [];
-  for (const id of ids)
-    docs.push(await (await api(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`)).json());
-  return { id: ids[0], docs };
+  for (const f of all) docs.push(await api(`${DRIVE_FILES}/${f.id}?alt=media`));
+  return { id: all[0]?.id, sum: all[0]?.md5Checksum, docs };
 }
+/** Записва и връща новата контролна сума. */
 export async function write(id, doc) {
   const body = JSON.stringify(doc);
   if (id)
-    return api(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
+    return (
+      await api(
+        `${UPLOAD}/${id}?uploadType=media&fields=${FIELDS}`,
+        { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body },
+        60000,
+      )
+    )?.md5Checksum;
   const f = new FormData();
   f.append(
     'metadata',
     new Blob([JSON.stringify({ name: FILE, parents: ['appDataFolder'] })], { type: 'application/json' }),
   );
   f.append('file', new Blob([body], { type: 'application/json' }));
-  return api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', body: f });
+  return (await api(`${UPLOAD}?uploadType=multipart&fields=${FIELDS}`, { method: 'POST', body: f }, 60000))
+    ?.md5Checksum;
 }
 export async function wipe() {
   for (const f of await files()) await api(`https://www.googleapis.com/drive/v3/files/${f.id}`, { method: 'DELETE' });
@@ -193,12 +214,12 @@ export async function calendar(id, zone, plan) {
       if (!gone(e)) throw e;
       id = '';
     }
-  if (!id) id = (await (await api(CALS, J('POST', { summary: 'Сутрешна тренировка', timeZone: zone }))).json()).id;
+  if (!id) id = (await api(CALS, J('POST', { summary: 'Сутрешна тренировка', timeZone: zone }))).id;
   const base = `${CALS}/${encodeURIComponent(id)}/events`,
     have = [];
   let page = '';
   do {
-    const r = await (await api(`${base}?maxResults=250${page && '&pageToken=' + encodeURIComponent(page)}`)).json();
+    const r = await api(`${base}?maxResults=250${page && '&pageToken=' + encodeURIComponent(page)}`);
     have.push(...(r.items ?? []).filter((e) => e.status !== 'cancelled' && !e.recurringEventId));
     page = r.nextPageToken;
   } while (page);
@@ -250,21 +271,20 @@ export async function bridge(url, action, since = 0, sleepSince = 0, code, state
   let r, text;
   // без заглавка: текстовата заявка минава без предварителна проверка от браузъра
   try {
-    r = await fetch(url, {
+    // скриптът чака Withings и myAir, затова срокът е по-дълъг
+    const o = {
       method: 'POST',
       credentials: 'omit',
       body: JSON.stringify({ action, since, sleepSince, code, state, token }),
-    });
-    text = await r.text();
-  } catch {
+    };
+    text = (await http(url, o, 90000)).text;
+  } catch (e) {
+    if (e.message === 'timeout') throw new Error('w-slow');
     // браузърът не казва защо; пробна заявка различава недостъпен адрес от страница за грешка
-    let up = false;
-    try {
-      await fetch(url, { mode: 'no-cors', credentials: 'omit' });
-      up = true;
-    } catch {
-      /* няма достъп */
-    }
+    const up = await http(url, { mode: 'no-cors', credentials: 'omit' }).then(
+      () => true,
+      () => false,
+    );
     throw new Error(up ? 'w-page' : 'w-net');
   }
   try {

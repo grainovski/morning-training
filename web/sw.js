@@ -1,14 +1,16 @@
 // Пази страницата на устройството, за да работи и без интернет. Заявките към Google не минават оттук.
 const CACHE = 'mt-VERSION',
-  FILES = ['./', 'manifest.webmanifest', 'icon.png', 'privacy.html'];
-addEventListener('install', (e) =>
-  e.waitUntil(
-    caches
-      .open(CACHE)
-      .then((c) => c.addAll(FILES))
-      .then(() => skipWaiting()),
-  ),
-);
+  FILES = ['manifest.webmanifest', 'icon.png', 'privacy.html'];
+/** Винаги от сървъра: копието, което браузърът или GitHub пазят до 10 минути, може да е от старата версия. */
+async function fill() {
+  const c = await caches.open(CACHE),
+    page = await fetch('./?v=VERSION', { cache: 'reload' });
+  if (!page.ok) throw new Error('page ' + page.status);
+  await c.put('./', page);
+  await c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })));
+  await skipWaiting();
+}
+addEventListener('install', (e) => e.waitUntil(fill()));
 addEventListener('activate', (e) =>
   e.waitUntil(
     caches

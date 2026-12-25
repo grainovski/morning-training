@@ -1,4 +1,6 @@
 // Седмична програма: кой ден каква тренировка. Чисти функции.
+import { extra } from './keep.js';
+const KNOWN = 'days time minutes walk u'.split(' ');
 export const KINDS = ['power', 'tai', 'walk', 'rest'];
 const DEF = { days: ['power', 'tai', 'power', 'tai', 'power', 'tai', 'rest'], time: '07:30', minutes: 15, walk: 20 };
 /** Приема само познати стойности; null = още няма програма. u = кога е променена. */
@@ -12,6 +14,7 @@ export function cleanProgram(p) {
   )
     return null;
   return {
+    ...extra(p, KNOWN),
     days: [...p.days],
     time: p.time,
     minutes: [15, 18, 20].includes(p.minutes) ? p.minutes : 15,

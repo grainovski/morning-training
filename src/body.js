@@ -1,4 +1,7 @@
 // Тегло, височина, ИТМ, кръвно, крачки и сън. Чисти функции; показват числа, не поставят диагнози.
+import { extra } from './keep.js';
+const HEALTH = 'kg bp steps sleep sleepAt at cm cmAt'.split(' '),
+  AIR = ['nights', 'at'];
 const ok = (x, lo, hi) => typeof x === 'number' && x >= lo && x <= hi,
   YMD = /^\d{4}-\d\d-\d\d$/;
 export const okKg = (x) => ok(x, 35, 250),
@@ -6,7 +9,7 @@ export const okKg = (x) => ok(x, 35, 250),
 export const empty = () => ({ kg: [], bp: [], steps: {}, sleep: [], sleepAt: 0, at: 0 });
 /** kg: [[време, кг]], bp: [[време, горно, долно, пулс]], steps: { 'ГГГГ-ММ-ДД': брой }, sleep: [[дата, минути сън, дълбок, лек, REM, оценка]]. */
 export function cleanHealth(h) {
-  const o = empty();
+  const o = { ...extra(h, HEALTH), ...empty() };
   if (!h || typeof h !== 'object') return o;
   const t = (x) => ok(x, 1e11, 1e14);
   for (const r of Array.isArray(h.kg) ? h.kg : [])
@@ -35,6 +38,8 @@ export function mergeHealth(a, b) {
     n = y.at >= x.at ? [x, y] : [y, x],
     steps = { ...n[0].steps, ...n[1].steps };
   return {
+    ...extra(n[0], HEALTH),
+    ...extra(n[1], HEALTH),
     kg: uniq([...n[0].kg, ...n[1].kg]),
     bp: uniq([...n[0].bp, ...n[1].bp]),
     steps: Object.fromEntries(Object.entries(steps).sort().slice(-400)),
@@ -47,6 +52,7 @@ export function mergeHealth(a, b) {
 export function cleanAir(a) {
   const n = (x, hi) => (ok(x, 0, hi) ? x : null);
   return {
+    ...extra(a, AIR),
     nights: (Array.isArray(a?.nights) ? a.nights : [])
       .filter((r) => Array.isArray(r) && YMD.test(r[0]) && ok(r[1], 1, 1440))
       .map((r) => [r[0], Math.round(r[1]), n(r[2], 200), n(r[3], 300), n(r[4], 100)]),
@@ -57,7 +63,12 @@ export function mergeAir(a, b) {
   const x = cleanAir(a),
     y = cleanAir(b),
     n = y.at >= x.at ? [x, y] : [y, x];
-  return { nights: uniq([...n[0].nights, ...n[1].nights]), at: n[1].at };
+  return {
+    ...extra(n[0], AIR),
+    ...extra(n[1], AIR),
+    nights: uniq([...n[0].nights, ...n[1].nights]),
+    at: n[1].at,
+  };
 }
 /** Последната нощ и средните за последните 7 нощи с апарата от последните 14 дни. */
 export function airNow(a, now) {

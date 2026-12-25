@@ -1,7 +1,7 @@
 const ROOT = require('path').resolve(__dirname, '../..'),
   PAGE = require('url').pathToFileURL(ROOT + '/dist/index.html').href,
   OUT = process.env.OUT || require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'mt-'));
-const { chromium } = require('playwright');
+const chromium = require('./chrome.cjs');
 (async () => {
   const b = await chromium.launch(),
     p = await b.newPage({ viewport: { width: 390, height: 700 } });
