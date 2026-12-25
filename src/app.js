@@ -101,7 +101,7 @@ function thumb(id) {
 
 // ───────── Начален екран ─────────
 const TABS = ['home', 'log', 'prog', 'vitals'];
-const go = (id) => { for (const s of ['login', 'home', 'setup', 'plan', 'player', 'done', 'log', 'prog', 'vitals']) $(s).hidden = s !== id; document.body.dataset.screen = id; $('nav').hidden = !TABS.includes(id); document.body.toggleAttribute('data-nav', TABS.includes(id)); for (const b of document.querySelectorAll('#nav [data-go]')) if (b.dataset.go === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); scrollTo(0, 0); };
+const go = (id) => { for (const s of ['login', 'home', 'setup', 'plan', 'player', 'done', 'log', 'prog', 'vitals', 'about']) $(s).hidden = s !== id; document.body.dataset.screen = id; $('nav').hidden = !TABS.includes(id); document.body.toggleAttribute('data-nav', TABS.includes(id)); for (const b of document.querySelectorAll('#nav [data-go]')) if (b.dataset.go === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); scrollTo(0, 0); };
 /** Отваря раздел от менюто с пресни данни. */
 function tab(id) { dropRep(); if (id === 'home') drawHome(); if (id === 'log') { $('walkmsg').textContent = $('histmsg').textContent = ''; drawLog(); } if (id === 'prog') return openProg(); if (id === 'vitals') { $('kg2err').textContent = $('wmsg').textContent = $('airmsg').textContent = ''; drawBody(); } go(id); }
 const press = (b, on) => b.setAttribute('aria-pressed', on);
@@ -394,7 +394,7 @@ async function quietSync() {
   try { if (!cloud.hasToken()) { await cloud.signIn(user.email, '', true); if ((await cloud.me()).sub !== sub || user?.sub !== sub) return cloud.forget(); } await busy; await sync(); } catch { /* остава „Има промени“ и бутонът „Синхронизирай“ */ } finally { quieting = false; }
 }
 // ───────── Нова версия на приложението за Android: само съобщение, инсталира човекът ─────────
-const [verCode, verName] = (window.AndroidApp?.version?.() || '').split(' '); let verAt = 0;
+const [verCode] = (window.AndroidApp?.version?.() || '').split(' '); let verAt = 0;
 async function checkVersion() {
   if (!+verCode || Date.now() - verAt < 6 * 36e5) return;
   let n; try { n = await (await fetch(SITE + 'android/version.json', { cache: 'no-store' })).json(); verAt = Date.now(); } catch { return; }   // без интернет: при следващото отваряне
@@ -442,7 +442,7 @@ async function wipe() {
   if (user) { cloud.forget(true); return logout(); } loadPrefs(); drawHome(); drawLog();
 }
 
-window.androidBack = () => { if (!$('sounds').hidden) { $('sounds').hidden = true; return true; } const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'login' && cloud.native && read('nologin', 0)) { tab('home'); return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
+window.androidBack = () => { if (!$('sounds').hidden) { $('sounds').hidden = true; return true; } const s = document.body.dataset.screen; if (s === 'player') { back(); return true; } if (!$('ask').hidden) { $('ask').hidden = true; return true; } if (s === 'login' && cloud.native && read('nologin', 0)) { tab('home'); return true; } if (s === 'about') { $('aboutback').click(); return true; } if (s === 'plan') { $('edit').click(); return true; } if (['setup', 'done', 'log', 'prog', 'vitals'].includes(s)) { tab('home'); return true; } return false; };
 function back() { if (st.mode === 'preview') return go('plan'); pause(true); $('quit').hidden = false; $('quitno').focus(); }
 
 function wire() {
@@ -471,8 +471,10 @@ function wire() {
   $('view').onclick = () => { st.view = (st.view + 1) % 4; cam.az = st.view * 90; dirty = true; $('hint').classList.add('gone'); };
   addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (!$('sounds').hidden) { if (e.code === 'Escape') $('soundok').click(); return; } if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
   addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
+  const V = window.MT_CONFIG; $('aver').textContent = `Версия ${V.version} от ${new Date(V.released + 'T12:00').toLocaleDateString('bg-BG', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+  let from = 'home'; for (const b of document.querySelectorAll('[data-about]')) b.onclick = () => { from = document.body.dataset.screen; go('about'); }; $('aboutback').onclick = () => (from === 'login' ? go('login') : tab('home'));
   $('oldgo').onclick = addOld; $('nologin').hidden = !cloud.native; $('nologin').onclick = () => { localStorage.setItem('mt.nologin', '1'); drawHome(); go('home'); }; $('ingo').onclick = () => go('login');
-  if (cloud.native) { for (const a of document.querySelectorAll('a[href="privacy.html"]')) a.href = SITE + 'privacy.html'; window.MTapp.returned = withingsBack; addEventListener('online', () => { quietSync(); checkVersion(); }); $('ver').hidden = !verName; $('ver').textContent = `Версия ${verName}`; }
+  if (cloud.native) { for (const a of document.querySelectorAll('a[href="privacy.html"]')) a.href = SITE + 'privacy.html'; window.MTapp.returned = withingsBack; addEventListener('online', () => { quietSync(); checkVersion(); }); }
   if (/Android/.test(navigator.userAgent) && !window.AndroidVoice) {   // бутонът „Назад“ на телефона връща екран, вместо да затваря приложението
     addEventListener('click', () => { if (!history.state?.mt) history.pushState({ mt: 1 }, ''); }); addEventListener('popstate', () => { if (history.state?.mt) return; if (window.androidBack()) history.pushState({ mt: 1 }, ''); else history.back(); });
   }

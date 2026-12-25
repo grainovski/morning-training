@@ -1,1 +1,2 @@
-{ "name": "morning-training", "version": "1.10.0", "private": true, "type": "module", "scripts": { "build": "node build.mjs" }, "dependencies": { "three": "0.188.0" }, "devDependencies": { "esbuild": "*" } }
+{ "name": "morning-training", "version": "1.11.0",
+  "released": "2026-12-25", "private": true, "type": "module", "scripts": { "build": "node build.mjs" }, "dependencies": { "three": "0.188.0" }, "devDependencies": { "esbuild": "*" } }
