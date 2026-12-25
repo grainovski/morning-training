@@ -178,6 +178,7 @@ const chromium = require('./chrome.cjs'),
     });
     console.log(voice ? 'с глас' : 'без глас', c2.length, 'реплики,', new Set(c2).size, 'различни');
     assert(c2.length > 25);
+    await p.close();
   };
   const fit = async () => {
     for (const [w, h] of [
@@ -210,9 +211,10 @@ const chromium = require('./chrome.cjs'),
           .map((e) => e.id || e.textContent),
       );
       console.log(w, h, bad);
+      await p.close(); // отворената страница продължава да рисува и бави следващите
     }
   };
-  await Promise.all([measure(), run(true), run(false), fit()]);
+  for (const part of [measure, () => run(true), () => run(false), fit]) await part();
   await b.close();
   console.log('грешки', errs);
 })().catch((e) => {
