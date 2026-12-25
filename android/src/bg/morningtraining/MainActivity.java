@@ -8,6 +8,8 @@ import android.accounts.OperationCanceledException;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -138,6 +140,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         /** Забравя изтекъл или отказан достъп, за да се издаде нов. */
         @JavascriptInterface public void drop(String token) { AccountManager.get(MainActivity.this).invalidateAuthToken(GOOGLE, token); }
         @JavascriptInterface public void open(final String url) { runOnUiThread(new Runnable() { @Override public void run() { browse(url); } }); }
+        /** Инсталираната версия: „номер име“, например „10 1.10“. */
+        @JavascriptInterface public String version() {
+            try { PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0); return p.versionCode + " " + p.versionName; } catch (PackageManager.NameNotFoundException e) { return ""; }
+        }
         @JavascriptInterface public String returned() { String r = returned; returned = ""; return r; }
     }
 

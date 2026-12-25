@@ -393,6 +393,16 @@ async function quietSync() {
   if (!cloud.native || !user || quieting) return; quieting = true; const sub = user.sub;
   try { if (!cloud.hasToken()) { await cloud.signIn(user.email, '', true); if ((await cloud.me()).sub !== sub || user?.sub !== sub) return cloud.forget(); } await busy; await sync(); } catch { /* остава „Има промени“ и бутонът „Синхронизирай“ */ } finally { quieting = false; }
 }
+// ───────── Нова версия на приложението за Android: само съобщение, инсталира човекът ─────────
+const [verCode, verName] = (window.AndroidApp?.version?.() || '').split(' '); let verAt = 0;
+async function checkVersion() {
+  if (!+verCode || Date.now() - verAt < 6 * 36e5) return;
+  let n; try { n = await (await fetch(SITE + 'android/version.json', { cache: 'no-store' })).json(); verAt = Date.now(); } catch { return; }   // без интернет: при следващото отваряне
+  const later = read('later', null), fresh = Number.isInteger(n?.code) && n.code > +verCode && /^[\d.]{1,12}$/.test(n.name); $('newver').hidden = !fresh || later?.code === n.code && Date.now() - later.at < 3 * 864e5; if (!fresh) return;
+  $('newname').textContent = `Има нова версия ${n.name}`; $('newtext').textContent = 'Инсталира се върху сегашното приложение. Не го изтривайте, за да останат тренировките ви.';
+  $('newget').onclick = () => { window.AndroidApp.open(`${SITE}android/morning-training.apk?v=${n.code}`); $('newtext').textContent = 'Файлът се изтегля през браузъра. Отворете го от известието или от „Изтегляния“ и потвърдете инсталирането. Не изтривайте сегашното приложение.'; };
+  $('newlater').onclick = () => { localStorage.setItem('mt.later', JSON.stringify({ code: n.code, at: Date.now() })); $('newver').hidden = true; };
+}
 /** Отговорът от Withings, върнат от браузъра в приложението за Android. */
 async function withingsBack() {
   let r, w; try { r = JSON.parse(window.AndroidApp.returned() || 'null'); w = JSON.parse(localStorage.getItem('mt.withings')); } catch { /* непознат отговор */ } if (!r) return; tab('vitals');
@@ -462,14 +472,14 @@ function wire() {
   addEventListener('keydown', (e) => { if ($('player').hidden || e.target.closest?.('button') && e.code === 'Space') return; if (!$('sounds').hidden) { if (e.code === 'Escape') $('soundok').click(); return; } if (e.code === 'Space') { e.preventDefault(); pause(); } if (e.code === 'ArrowRight' && st.mode === 'run') $('fwd').click(); if (e.code === 'ArrowLeft' && st.mode === 'run') $('prev').click(); if (e.code === 'Escape' && $('quit').hidden) back(); });
   addEventListener('storage', (e) => { if (e.key === 'mt.wdone' && e.newValue && user && st.wurl && cloud.hasToken()) withings('data'); });   // страницата за връщане от Withings е готова
   $('oldgo').onclick = addOld; $('nologin').hidden = !cloud.native; $('nologin').onclick = () => { localStorage.setItem('mt.nologin', '1'); drawHome(); go('home'); }; $('ingo').onclick = () => go('login');
-  if (cloud.native) { for (const a of document.querySelectorAll('a[href="privacy.html"]')) a.href = SITE + 'privacy.html'; window.MTapp.returned = withingsBack; addEventListener('online', quietSync); }
+  if (cloud.native) { for (const a of document.querySelectorAll('a[href="privacy.html"]')) a.href = SITE + 'privacy.html'; window.MTapp.returned = withingsBack; addEventListener('online', () => { quietSync(); checkVersion(); }); $('ver').hidden = !verName; $('ver').textContent = `Версия ${verName}`; }
   if (/Android/.test(navigator.userAgent) && !window.AndroidVoice) {   // бутонът „Назад“ на телефона връща екран, вместо да затваря приложението
     addEventListener('click', () => { if (!history.state?.mt) history.pushState({ mt: 1 }, ''); }); addEventListener('popstate', () => { if (history.state?.mt) return; if (window.androidBack()) history.pushState({ mt: 1 }, ''); else history.back(); });
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else { if (document.body.dataset.screen === 'home') drawHome(); if (cloud.native && user && (store.get('dirty', false) || Date.now() - store.get('syncAt', 0) > 9e5)) quietSync(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else { if (cloud.native) checkVersion(); if (document.body.dataset.screen === 'home') drawHome(); if (cloud.native && user && (store.get('dirty', false) || Date.now() - store.get('syncAt', 0) > 9e5)) quietSync(); } });
 }
 async function main() {
-  drawHome(); wire(); go(cloud.enabled && !user && !(cloud.native && read('nologin', 0)) ? 'login' : 'home'); if (cloud.native) { quietSync(); withingsBack(); } if (cloud.enabled && !cloud.native) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
+  drawHome(); wire(); go(cloud.enabled && !user && !(cloud.native && read('nologin', 0)) ? 'login' : 'home'); if (cloud.native) { quietSync(); withingsBack(); checkVersion(); } if (cloud.enabled && !cloud.native) { cloud.load().catch(() => {}); addEventListener('online', () => cloud.load().catch(() => {})); navigator.serviceWorker?.register('sw.js').catch(() => {}); } const D = window.MT_DATA, u8 = Uint8Array.from(atob(D.bin), (c) => c.charCodeAt(0));
   try { S = await makeStage($('stage'), { meta: D.meta, bin: u8.buffer, tex: D.tex }, {}); } catch (e) { console.error(e); $('make').textContent = $('startnow').textContent = 'Триизмерната графика не е достъпна'; $('nogl').hidden = false; return; }
   S.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); bindDrag(); $('make').disabled = false; $('make').textContent = 'Състави тренировка'; drawHome(); requestAnimationFrame(draw);
 }
