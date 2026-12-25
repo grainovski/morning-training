@@ -18,10 +18,13 @@ import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -29,11 +32,13 @@ import org.json.JSONObject;
 /** Показва приложението от файла в assets и му дава гласа на телефона, входа с Google през Android и връщането от Withings. */
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
     private static final String GOOGLE = "com.google", PAGE = "file:///android_asset/index.html";
-    private static final int CHOOSE = 1, CONSENT = 2;
+    private static final int CHOOSE = 1, CONSENT = 2, SAVE = 3, OPEN = 4;
     private WebView web;
     private TextToSpeech tts;
     private volatile boolean voiceReady;
     private volatile String returned = "";   // отговорът от Withings, докато страницата го поеме
+    private String copy;   // резервното копие, докато човекът избере къде да го запише
+    private ValueCallback<Uri[]> pick;   // страницата чака избран файл
     private Ask waiting;   // заявката, която чака избор на профил или съгласие
 
     /** Една заявка за вход от страницата. */
@@ -51,7 +56,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(true);
+        s.setAllowFileAccess(false);   // страницата е в assets и не ѝ трябват файловете на телефона
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(100);
         web.addJavascriptInterface(new Voice(), "AndroidVoice");
@@ -59,6 +64,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         // В приложението се показва само собствената му страница; всичко друго отива в браузъра.
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { if (url.startsWith(PAGE)) return false; browse(url); return true; }
+        });
+        // „Върни от копие“: телефонът показва файловете си и дава на страницата само избрания.
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> done, FileChooserParams p) {
+                if (pick != null) pick.onReceiveValue(null);
+                pick = done;
+                try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN); }
+                catch (ActivityNotFoundException e) { pick = null; return false; }
+                return true;
+            }
         });
         setContentView(web);
         if (state == null) take(getIntent());
@@ -112,6 +127,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     @Override protected void onActivityResult(int kind, int result, Intent data) {
         super.onActivityResult(kind, result, data);
+        Uri file = result == RESULT_OK && data != null ? data.getData() : null;
+        if (kind == OPEN) {
+            if (pick != null) pick.onReceiveValue(file == null ? null : new Uri[] {file});
+            pick = null;
+            return;
+        }
+        if (kind == SAVE) { if (file != null && copy != null) store(file, copy); copy = null; return; }
         Ask a = waiting;
         if (a == null || kind != CHOOSE && kind != CONSENT) return;
         waiting = null;
@@ -132,7 +154,24 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         } catch (JSONException e) { /* само низове, не се случва */ }
     }
 
+    // ───────── Резервно копие ─────────
+    private void store(Uri file, String text) {
+        boolean ok = false;
+        try (OutputStream o = getContentResolver().openOutputStream(file, "wt")) {
+            if (o != null) { o.write(text.getBytes(StandardCharsets.UTF_8)); ok = true; }
+        } catch (IOException | RuntimeException e) { ok = false; }
+        web.evaluateJavascript("window.MTapp && MTapp.saved && MTapp.saved(" + ok + ")", null);
+    }
+
     private class Phone {
+        /** Записва резервното копие там, където човекът избере. */
+        @JavascriptInterface public void save(final String name, final String text) {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                copy = text;
+                try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, name), SAVE); }
+                catch (ActivityNotFoundException e) { copy = null; web.evaluateJavascript("MTapp.saved(false)", null); }
+            } });
+        }
         @JavascriptInterface public void token(int id, String email, String scope, final boolean quiet) {
             final Ask a = new Ask(id, email == null ? "" : email, scope);
             runOnUiThread(new Runnable() { @Override public void run() { MainActivity.this.token(a, quiet); } });

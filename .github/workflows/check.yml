@@ -1,0 +1,40 @@
+# При всяка промяна: логиката, екраните и дали публикуваната страница е сглобена точно от този код.
+name: Проверки
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Публикуваното съвпада с кода
+        run: git diff --exit-code --stat -- docs
+      - name: APK съдържа същата страница и същата версия
+        run: |
+          unzip -p docs/android/morning-training.apk assets/index.html | cmp - dist/index.html
+          node tests/version.mjs
+  screens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['app cloud e2e web', 'safe timer sound', 'dash repeat fit']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: node tests/run.mjs ${{ matrix.part }}
