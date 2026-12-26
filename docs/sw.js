@@ -1,10 +1,10 @@
 // Пази страницата на устройството, за да работи и без интернет. Заявките към Google не минават оттук.
-const CACHE = 'mt-9694f6769d03',
+const CACHE = 'mt-fd7a16f3202d',
   FILES = ['manifest.webmanifest', 'icon.png', 'privacy.html'];
 /** Винаги от сървъра: копието, което браузърът или GitHub пазят до 10 минути, може да е от старата версия. */
 async function fill() {
   const c = await caches.open(CACHE),
-    page = await fetch('./?v=9694f6769d03', { cache: 'reload' });
+    page = await fetch('./?v=fd7a16f3202d', { cache: 'reload' });
   if (!page.ok) throw new Error('page ' + page.status);
   await c.put('./', page);
   await c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })));

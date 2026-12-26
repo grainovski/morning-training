@@ -4,6 +4,7 @@ import { INFO } from './info.js';
 import { sample, cycle, mirror } from './poses.js';
 import { $, S, animOf, st, thumbs } from './state.js';
 import { tick } from './player.js';
+import { thumbAt } from './guide.js';
 
 export let cam = { az: 0, el: 0, zoom: 1 },
   clock = 0,
@@ -16,7 +17,16 @@ export const redraw = () => (dirty = true);
 /** Огледално изпълнение: втората половина на едностранните упражнения. */
 export const setFlip = (on) => (flip = on);
 export const rewind = () => (clock = 0);
+let track = null;
+/** Кадрите на водено движение: вървят по таймера на тренировката, а не по часовника на анимацията. */
+export const setTrack = (keys) => (track = keys ?? null);
+/** Гледа ли се фигурата отпред: тогава нейната лява страна е отдясно на екрана. */
+export const front = () => {
+  const a = EX[animOf(st.shown)];
+  return Math.cos((((a.face ?? 0) - (a.cam?.az ?? 0) - cam.az) * Math.PI) / 180) >= -0.01;
+};
 export function showEx(id) {
+  track = null;
   if (st.shown === id) return;
   st.shown = id;
   const a = EX[animOf(id)];
@@ -58,7 +68,7 @@ export function draw(now) {
   const box = canvasSize();
   // на пауза се рисува само при завъртане или промяна на размера, и веднъж в секундата за всеки случай
   if (!dirty && (st.paused ? now - painted < 1000 : ++skipped < stride())) return;
-  paint(S, st.shown, clock, flip, box);
+  paint(S, st.shown, track ? st.t : clock, flip, box);
   if (!st.paused) perf(Math.min(0.1, held));
   held = skipped = 0;
   painted = now;
@@ -66,7 +76,7 @@ export function draw(now) {
 }
 function paint(S, id, time, flip, [w, h], raw = false) {
   let a = EX[animOf(id)],
-    p = sample(a.keys, time);
+    p = sample((!raw && track) || a.keys, time);
   if (flip) {
     a = flipped(a);
     p = mirror(p);
@@ -173,7 +183,14 @@ export function thumb(id) {
   S.renderer.setPixelRatio(1);
   S.renderer.setSize(176, 176, false);
   // най-показателният кадър е този, който е най-далеч от началната поза
-  paint(S, id, cycle(a.keys) * (a.keys.length > 5 && a.keys.length % 2 === 0 ? 0.25 : 0.5), false, [176, 176], true);
+  paint(
+    S,
+    id,
+    a.guide ? thumbAt(a.guide.full) : cycle(a.keys) * (a.keys.length > 5 && a.keys.length % 2 === 0 ? 0.25 : 0.5),
+    false,
+    [176, 176],
+    true,
+  );
   const c = document.createElement('canvas');
   c.width = c.height = 176;
   c.getContext('2d').drawImage(S.renderer.domElement, 0, 0);

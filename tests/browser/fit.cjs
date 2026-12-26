@@ -27,17 +27,21 @@ const chromium = require('./chrome.cjs');
         q('start').click();
         for (const id of Object.keys(MT.INFO)) {
           MT.st.tl[1] = { id, part: 'Кръг 1 от 2', prep: 5, work: 40 };
+          if (MT.EX[id]?.guide) Object.assign(MT.st.tl[1], MT.lead(id, 60, true), { part: 'Тай Чи' });
           MT.st.i = 0;
           q('fwd').click();
           MT.step(5.1);
           MT.step(3);
           const inf = document.querySelector('.info');
-          for (const e of document.querySelectorAll('#player button,#name,#steps,#warn,.clock,.meta')) {
+          for (const e of document.querySelectorAll('#player button,#name,#steps,#beat,#beat>*,#warn,.clock,.meta')) {
             if (e.closest('#quit') || e.hidden) continue;
             const r = e.getBoundingClientRect();
             if (r.right > innerWidth + 1 || r.left < 0 || r.bottom > innerHeight + 1)
               bad.push(id + ':' + (e.id || e.className));
           }
+          // големият надпис не бива да е по-висок от мястото си и да закрива друго
+          if (document.querySelector('#beat').scrollHeight > document.querySelector('.how').clientHeight + 1)
+            bad.push(id + ':beat');
           mn = Math.min(mn, document.querySelector('.view').clientHeight);
         }
         MT.st.i = 0;

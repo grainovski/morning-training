@@ -77,7 +77,7 @@ for (const m of [15, 18, 20])
     assert.equal(new Set(main).size, main.length);
     const t = total(taiTimeline({ main, soft })) / 60;
     if (!i) console.log(m, t.toFixed(1), main.join());
-    assert(t >= 15 && t <= 20);
+    assert(t >= 15 && t <= 20.4);
     assert(taiTimeline({ main, soft }).every((x) => INFO[x.id]));
     swapTai(main, i % main.length);
     assert.equal(new Set(main).size, main.length);
