@@ -30,7 +30,7 @@ for (let b = 0; b < 8; b++) {
           main.length !== DUR[m] ||
           new Set(main).size !== main.length ||
           T < 900 ||
-          T > 1200 ||
+          T > 1230 ||
           kit.some((k) => !used.has(k)) ||
           [...used].some((k) => !kit.includes(k))
         ) {

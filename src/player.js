@@ -4,13 +4,15 @@ import { total } from './plan.js';
 import * as J from './log.js';
 import * as R from './repeat.js';
 import * as Ch from './cheer.js';
-import { $, S, el, st, store } from './state.js';
-import { audio, awake, beep, cheer, hush, say, tune } from './voice.js';
-import { clock, redraw, rewind, setFlip, showEx } from './stage.js';
+import { $, S, animOf, el, st, store } from './state.js';
+import { audio, awake, beep, call, cheer, hush, say, tune } from './voice.js';
+import { clock, front, redraw, rewind, setFlip, setTrack, showEx } from './stage.js';
+import { EX } from './exercises.js';
 import { ask, go } from './nav.js';
 import { useRep } from './setup.js';
 import { drawDone, finish, mins } from './done.js';
 import { dm, pad } from './diary.js';
+import * as G from './guide.js';
 
 export const step = () => st.tl[st.i],
   fmt = (s) => {
@@ -33,6 +35,7 @@ export function preview(id) {
   $('left').textContent = '';
   $('next').textContent = '';
   $('player').dataset.phase = 'preview';
+  $('player').removeAttribute('data-led');
 }
 /** from: прекъсната тренировка { at, i, acc }, която продължава. */
 export function start(from) {
@@ -106,6 +109,26 @@ export function offerRun() {
       ['Не', drop],
     );
 }
+/** Сценарият на воденото движение, докато се изпълнява. */
+const led = () => (st.phase === 'work' ? step().script : null);
+/** Думите според това, което се вижда: гледана отзад, фигурата е обърната на другата страна. */
+const words = (b) => (front() ? b.say : G.other(b.say));
+/** Голям надпис какво се прави сега и какво следва. */
+function drawBeat(s) {
+  const { i, beat, next, part } = G.at(s.beats, st.t);
+  $('cue').textContent = words(beat);
+  $('then').textContent = next ? `После: ${words(next)}` : 'Това е последното';
+  const pips = $('pips');
+  if (pips.children.length !== beat.of) pips.replaceChildren(...Array.from({ length: beat.of }, () => el('i')));
+  [...pips.children].forEach((p, k) =>
+    p.style.setProperty('--p', `${k < beat.n ? 100 : k > beat.n ? 0 : Math.round(part * 100)}%`),
+  );
+  if (i !== st.beat) {
+    st.beat = i;
+    call(words(beat), beat.n);
+  }
+  return beat;
+}
 export function enter() {
   st.t = 0;
   st.phase = 'prep';
@@ -114,6 +137,7 @@ export function enter() {
   st.paused = false;
   st.lastBeep = null;
   st.cued = 0;
+  st.beat = -1;
   $('cheer').hidden = true;
   if (st.i === 1) $('hint').classList.add('gone');
   st.shown = null;
@@ -123,6 +147,7 @@ export function enter() {
   tune();
   saveRun();
   const s = step(),
+    mirrorTip = s.script && !st.tl.slice(0, st.i).some((x) => x.script),
     first = s.part !== st.tl[st.i - 1]?.part,
     half =
       st.cheer && first && s.round === 2
@@ -131,7 +156,7 @@ export function enter() {
           ? 'Това е последното. '
           : '';
   say(
-    `${half}${first && s.part === 'Разтягане' ? 'Време е за разтягане. ' : first && s.part === 'Тай Чи' ? 'Сега бавно и плавно. ' : ''}${st.i ? 'Следва' : 'Започваме с'} ${INFO[s.id].n}. ${INFO[s.id].s[0]}`,
+    `${half}${first && s.part === 'Разтягане' ? 'Време е за разтягане. ' : first && s.part === 'Тай Чи' ? 'Сега бавно и плавно. ' : ''}${mirrorTip ? 'Следвайте фигурата като в огледало. ' : ''}${st.i ? 'Следва' : 'Започваме с'} ${INFO[s.id].n}. ${s.script && s.round === 2 ? '' : INFO[s.id].s[0]}`,
   );
 }
 function fillInfo(id) {
@@ -149,6 +174,9 @@ function refresh() {
     leftS = (rest ? s.prep : s.work) - st.t,
     f = INFO[s.id];
   $('player').dataset.phase = st.phase;
+  const g = led(),
+    beat = g && drawBeat(g);
+  $('player').toggleAttribute('data-led', !!g);
   $('phase').textContent = rest
     ? s.part.startsWith('Кръг') && st.kind !== 'tai'
       ? 'Почивка, следва:'
@@ -157,7 +185,7 @@ function refresh() {
       ? st.side
         ? 'Втора страна'
         : 'Първа страна'
-      : s.part;
+      : beat?.label || s.part;
   $('count').textContent = Math.max(0, Math.ceil(leftS));
   $('unit').textContent = 'сек';
   const T = total(st.tl),
@@ -169,6 +197,8 @@ function refresh() {
   $('play').textContent = st.paused ? 'Продължи' : 'Пауза';
 }
 export function tick(dt) {
+  if (st.mode === 'preview' && EX[animOf(st.shown)].guide)
+    $('phase').textContent = `Преглед: ${words(G.looped(EX[animOf(st.shown)], clock).beat)}`;
   if (st.mode !== 'run' || !st.playing || st.paused) return;
   const s = step(),
     f = INFO[s.id];
@@ -177,7 +207,7 @@ export function tick(dt) {
   if (spent() - runAt >= 10) saveRun();
   const L = st.phase === 'prep' ? s.prep : s.work,
     r = Math.ceil(L - st.t);
-  if (r <= 3 && r > 0 && r !== st.lastBeep) {
+  if (!led() && r <= 3 && r > 0 && r !== st.lastBeep) {
     st.lastBeep = r;
     beep(660);
   }
@@ -201,7 +231,8 @@ export function tick(dt) {
       st.t = 0;
       rewind();
       beep(1040, 0.35);
-      say('Начало');
+      setTrack(s.script?.keys);
+      if (!s.script) say('Начало'); // при водените движения веднага идва първата дума
       tune();
     } else if (st.i + 1 < st.tl.length) {
       st.i++;
@@ -219,7 +250,7 @@ export function pause(v = !st.paused) {
   }
   redraw();
   awake(!v);
-  tune(clock);
+  tune(led() ? st.t : clock);
   refresh();
 }
 export function leave() {

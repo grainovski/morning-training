@@ -2,7 +2,7 @@
 import { makeStage } from './scene.js';
 import { EX } from './exercises.js';
 import { INFO } from './info.js';
-import { total } from './plan.js';
+import { lead, total } from './plan.js';
 import * as W from './program.js';
 import * as cloud from './cloud.js';
 import { $, S, read, setStage, st, store, todayRep, user } from './state.js';
@@ -358,6 +358,7 @@ window.MT = {
   finish,
   step: (dt) => tick(dt),
   EX,
+  lead,
   INFO,
 };
 main();

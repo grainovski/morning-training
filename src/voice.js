@@ -5,6 +5,7 @@ import * as R from './repeat.js';
 import * as M from './music.js';
 import * as Ch from './cheer.js';
 import { cycle } from './poses.js';
+import { BEAT } from './guide.js';
 import { $, animOf, st } from './state.js';
 import { step } from './player.js';
 
@@ -58,6 +59,10 @@ function speak(text) {
 export const say = (text) => {
   if (st.voice) speak(text);
 };
+/** Командата за следващия такт: с глас, а без български глас с тон, който се качва с всеки такт. */
+export const call = (text, n) => {
+  if (st.voice && !speak(text)) ping([523, 587, 659, 784][n] ?? 523, 0.5, 0.12);
+};
 export const hush = () => {
   talk = 0;
   window.AndroidVoice?.stop();
@@ -79,7 +84,7 @@ export function tune(phase = 0) {
       M.compose({
         id: s.id,
         g: INFO[s.id].g,
-        cycle: cycle(a.keys) / (INFO[s.id].slow ?? 1),
+        cycle: s.script ? BEAT : cycle(a.keys) / (INFO[s.id].slow ?? 1),
         round: s.round,
         day: R.ymd(st.at),
       }),
@@ -101,6 +106,7 @@ export function cheer(when) {
   cheerOff = setTimeout(() => {
     $('cheer').hidden = true;
   }, 3600);
+  if (step().script) return; // гласът казва тактовете и насърчаването остава само с надпис
   if (performance.now() >= talk && !speak(text)) {
     band?.duck(0.5);
     ping(784, 0.35, 0.09);

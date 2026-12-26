@@ -1,5 +1,7 @@
 // Генератор на тренировката.
 import { INFO } from './info.js';
+import { EX } from './exercises.js';
+import { script } from './guide.js';
 // Загрявка: ходене, рамене, гръб и едно движение от Чигун. След силовата част: две движения от Тай Чи
 // (едно с прехвърляне на тежестта и едно с крачка или на един крак), после разтягане.
 const SOFT = {
@@ -81,6 +83,12 @@ export function swap(main, i, kit, rnd = Math.random) {
   return true;
 }
 /** Пълният списък със стъпки: { id, part, work, prep, round }. */
+/** Водените движения траят цял брой повторения, за да не свършват по средата. learn: първо само краката. */
+const made = {};
+export const lead = (id, target, learn = false) => {
+  const s = (made[`${id} ${target} ${learn}`] ??= script(EX[id].guide, target, learn));
+  return { id, work: s.work, script: s };
+};
 export function timeline({ main, soft, kit, level }) {
   const [work, rest] = LEVEL[level],
     cool = [kit.includes('chair') ? 'hamStretch' : 'calfStretch', 'chestStretch', 'breathe'];
@@ -88,11 +96,12 @@ export function timeline({ main, soft, kit, level }) {
     ...['march', soft.shoulders, soft.trunk, soft.qi].map((id, i) => ({
       id,
       part: 'Загрявка',
-      prep: i ? 5 : 8,
+      prep: i === 3 ? 10 : i ? 5 : 8, // първото водено движение има повече време за обяснението
       work: 30,
+      ...(EX[id]?.guide && lead(id, 30)),
     })),
     ...[1, 2].flatMap((round) => main.map((id) => ({ id, part: `Кръг ${round} от 2`, prep: rest, work, round }))),
-    ...[soft.shift, soft.step].map((id, i) => ({ id, part: 'Тай Чи', prep: i ? 8 : 10, work: 45 })),
+    ...[soft.shift, soft.step].map((id, i) => ({ id, part: 'Тай Чи', prep: i ? 9 : 10, ...lead(id, 40, true) })),
     ...cool.map((id) => ({ id, part: 'Разтягане', prep: 5, work: 30 })),
   ];
 }
@@ -120,7 +129,15 @@ export function swapTai(list, i) {
 export function taiTimeline({ main, soft }) {
   return [
     ...['march', soft.shoulders, soft.trunk].map((id, i) => ({ id, part: 'Загрявка', prep: i ? 5 : 8, work: 30 })),
-    ...[1, 2].flatMap((round) => main.map((id) => ({ id, part: `Кръг ${round} от 2`, prep: 10, work: 60, round }))),
+    ...[1, 2].flatMap((round) =>
+      main.map((id, i) => ({
+        id,
+        part: `Кръг ${round} от 2`,
+        prep: round === 2 ? 5 : i ? 9 : 14,
+        ...lead(id, 64, round === 1),
+        round,
+      })),
+    ),
     ...['calfStretch', 'chestStretch', 'breathe'].map((id) => ({ id, part: 'Разтягане', prep: 5, work: 30 })),
   ];
 }
