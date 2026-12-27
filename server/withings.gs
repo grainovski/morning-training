@@ -23,15 +23,31 @@ function isOwner(token) {
   return GOOGLE_CLIENT.test(i.aud) && String(i.email_verified) === 'true' && !!me && String(i.email).toLowerCase() === me.toLowerCase();
 }
 
+/**
+ * Ключ за браузър, в който собственикът вече е влизал: с него данните се обновяват сами при отваряне, без прозорец на Google.
+ * Важи 180 дни и само за четене на измерванията. Тук се пази само отпечатъкът му. „Прекъсни“ в приложението спира всички ключове.
+ */
+function print(k) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, k)); }
+function keys() { return JSON.parse(P.getProperty('KEYS') || '[]').filter(function (x) { return x.until > Date.now(); }); }
+function newKey() {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { var k = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''), all = keys(); all.push({ h: print(k), until: Date.now() + 180 * 864e5 }); P.setProperty('KEYS', JSON.stringify(all.slice(-10))); return { key: k }; } finally { lock.releaseLock(); }
+}
+function hasKey(q) {
+  if ((q.action !== 'data' && q.action !== 'myair') || q.code || typeof q.key !== 'string' || !/^\w{32,128}$/.test(q.key)) return false;
+  var h = print(q.key); return keys().some(function (x) { return x.h === h; });
+}
+
 function doPost(e) {
   try {
-    var q = JSON.parse(e.postData.contents); if (q.action === 'code') return out(finish(q)); if (!isOwner(q.token)) return out({ error: 'owner' });
+    var q = JSON.parse(e.postData.contents); if (q.action === 'code') return out(finish(q)); if (!hasKey(q) && !isOwner(q.token)) return out({ error: 'owner' });
+    if (q.action === 'key') return out(newKey());
     if (q.action === 'connect') {
       if (!P.getProperty('WITHINGS_CLIENT_ID') || !P.getProperty('WITHINGS_CLIENT_SECRET')) return out({ error: 'setup' });
       var state = Utilities.getUuid(); CacheService.getScriptCache().put('state', state, 600);
       return out({ url: 'https://account.withings.com/oauth2_user/authorize2?response_type=code&client_id=' + encodeURIComponent(P.getProperty('WITHINGS_CLIENT_ID')) + '&scope=user.metrics,user.activity&redirect_uri=' + encodeURIComponent(CALLBACK) + '&state=' + state, state: state });
     }
-    if (q.action === 'disconnect') { P.deleteProperty('TOKENS'); return out({ ok: true }); }
+    if (q.action === 'disconnect') { P.deleteProperty('TOKENS'); P.deleteProperty('KEYS'); return out({ ok: true }); }
     if (q.action === 'data') return out(data(Number(q.since) || 0, Number(q.sleepSince) || 0));
     if (q.action === 'myair') { var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return out(myData(q.code)); } finally { lock.releaseLock(); } }
     if (q.action === 'myairoff') return out(myOff());

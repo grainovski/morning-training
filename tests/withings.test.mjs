@@ -163,8 +163,48 @@ props.TOKENS = JSON.stringify({ ...JSON.parse(props.TOKENS), until: 0 });
 post({ action: 'data' });
 assert.equal(refresh, 1);
 assert(props.TOKENS.includes('rt1'));
+// ключът за браузъра: само четене, без вход, до 180 дни
+{
+  let n = 0;
+  const print = ctx.Utilities,
+    owner = who;
+  Object.assign(print, {
+    getUuid: () => String(++n).padStart(8, '0') + '-aaaa-bbbb-cccc-ddddeeeeffff',
+    DigestAlgorithm: { SHA_256: 1 },
+    computeDigest: (a, s) => 'hash' + s,
+    base64EncodeWebSafe: (s) => Buffer.from(s).toString('base64'),
+  });
+  who = null;
+  assert.equal(post({ action: 'key' }).error, 'owner');
+  who = owner;
+  const { key } = post({ action: 'key' }),
+    by = (o) => plain(ctx.doPost({ postData: { contents: JSON.stringify({ key, ...o }) } }));
+  assert.match(key, /^\w{64}$/);
+  assert(!props.KEYS.includes(key));
+  who = null;
+  assert.equal(by({ action: 'data' }).kg.length, 1);
+  assert.equal(by({ action: 'myair' }).error, 'm-setup');
+  for (const o of [
+    { action: 'key' },
+    { action: 'connect' },
+    { action: 'disconnect' },
+    { action: 'myairoff' },
+    { action: 'myair', code: '123456' },
+    { action: 'data', key: key.replace('1', '9') },
+    { action: 'data', key: '' },
+    { action: 'data', key: [key] },
+  ])
+    assert.equal(by(o).error, 'owner', JSON.stringify(o));
+  const saved = props.KEYS;
+  props.KEYS = JSON.stringify(JSON.parse(saved).map((x) => ({ ...x, until: Date.now() - 1 })));
+  assert.equal(by({ action: 'data' }).error, 'owner');
+  props.KEYS = saved;
+  who = owner;
+  for (let i = 0; i < 12; i++) post({ action: 'key' });
+  assert.equal(JSON.parse(props.KEYS).length, 10);
+}
 post({ action: 'disconnect' });
-assert(!props.TOKENS);
+assert(!props.TOKENS && !props.KEYS);
 // myAir: имитация на входа с код по имейл и на данните
 import crypto from 'node:crypto';
 const M = { mfa: true, pass: 'pw', gql: 'ok', log: [] },

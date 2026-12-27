@@ -13,6 +13,7 @@ import { drawDone } from './done.js';
 import { dm, drawLog, pad } from './diary.js';
 import { drawBody, setDraft } from './health.js';
 import { drawProg, ensure } from './week.js';
+import { autoRefresh, dropKey } from './auto.js';
 import { PAST, SEEN, drawOld, keepLocal, offerOld, past } from './copies.js';
 
 export const WHY = {
@@ -214,11 +215,15 @@ export function syncSoon() {
   else quietSync();
 }
 /** В приложението за Android достъпът се подновява без прозорец, затова дневникът се синхронизира сам. */
-let quieting = false;
-export async function quietSync() {
-  if (!cloud.native || !user || quieting) return;
-  quieting = true;
-  const sub = user.sub;
+export let quieting = null;
+export const quietSync = () =>
+  (quieting ??=
+    cloud.native && user
+      ? quiet(user.sub).finally(() => {
+          quieting = null;
+        })
+      : null);
+async function quiet(sub) {
   try {
     if (!cloud.hasToken()) {
       await cloud.signIn(user.email, '', true);
@@ -228,8 +233,6 @@ export async function quietSync() {
     await sync();
   } catch {
     /* остава „Има промени“ и бутонът „Синхронизирай“ */
-  } finally {
-    quieting = false;
   }
 }
 export async function login() {
@@ -248,6 +251,7 @@ export async function login() {
     go('home');
     offerRun();
     offerOld();
+    autoRefresh();
   } catch (e) {
     cloud.forget();
     $('loginerr').textContent = why(e);
@@ -267,6 +271,7 @@ export async function resync() {
       }
     }
     await sync();
+    autoRefresh();
   } catch (e) {
     note = why(e);
     drawSync();
@@ -274,6 +279,7 @@ export async function resync() {
 }
 export function logout() {
   setDraft(null);
+  dropKey();
   cloud.forget();
   setUser(null);
   localStorage.removeItem('mt.user');
