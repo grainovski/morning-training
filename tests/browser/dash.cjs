@@ -6,15 +6,16 @@ const chromium = require('./chrome.cjs'),
 (async () => {
   const b = await chromium.launch(),
     errs = [];
-  await Promise.all(
-    [
+  // по две страници наведнъж: шест 3D сцени със софтуерно рисуване понякога не се зареждат за 30 секунди
+  const jobs = [
       ['full', 390, 844],
       ['full', 1366, 768],
       ['some', 390, 844],
       ['old', 390, 844],
       ['none', 1366, 768],
       ['full', 320, 568],
-    ].map(async ([m, w, h]) => {
+    ],
+    one = async ([m, w, h]) => {
       const p = await b.newPage({ viewport: { width: w, height: h } });
       p.on('pageerror', (e) => errs.push(e.message));
       await p.addInitScript(seed, m);
@@ -30,6 +31,11 @@ const chromium = require('./chrome.cjs'),
         await p.click('#startnow');
         console.log('едно докосване:', await p.evaluate(() => document.body.dataset.screen + ' ' + MT.st.playing));
       }
+      await p.close();
+    };
+  await Promise.all(
+    [0, 1].map(async () => {
+      while (jobs.length) await one(jobs.shift());
     }),
   );
   console.log(errs);

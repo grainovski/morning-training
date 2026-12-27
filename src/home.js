@@ -10,8 +10,9 @@ import { go, press, tab } from './nav.js';
 import { later, training } from './player.js';
 import { kcalText } from './done.js';
 import { DAYS, dm, iso } from './diary.js';
-import { bg1, myair, stamp, withings } from './health.js';
-import { WHY } from './sync.js';
+import { bg1, drawBody, myair, stamp, withings } from './health.js';
+import { WHY, why } from './sync.js';
+import { stuck } from './auto.js';
 
 let kindDay = J.dayOf(Date.now()); // ако приложението стои отворено до другия ден, предложението се обновява
 export function drawHome() {
@@ -292,15 +293,46 @@ function drawTiles() {
     );
   $('tiles').replaceChildren(...out);
   $('upd').hidden = !user || !st.wurl || !(h.at || st.air.at);
-  if (!dashBusy)
-    $('dashmsg').textContent =
-      dashNote ||
-      [h.at ? `Withings: ${stamp(h.at)}` : '', st.air.at ? `myAir: ${stamp(st.air.at)}` : '']
-        .filter(Boolean)
-        .join('. ') + '.';
+  if (!dashBusy) $('dashmsg').textContent = [dashNote || waits(), dashFull ? '' : times()].filter(Boolean).join(' ');
 }
-let dashBusy = false,
-  dashNote = '';
+const times = () =>
+  [st.health.at ? `Withings: ${stamp(st.health.at)}` : '', st.air.at ? `myAir: ${stamp(st.air.at)}` : '']
+    .filter(Boolean)
+    .join('. ') + '.';
+export let dashBusy = false;
+let dashNote = '',
+  dashFull = false; // съобщението е за ръчно обновяване и стои само
+/** Тихото обновяване: само надпис и спрян бутон. */
+export function dash(busy, note = '') {
+  dashBusy = busy;
+  dashNote = note;
+  dashFull = false;
+  $('refresh').disabled = busy;
+  if (busy) $('dashmsg').textContent = 'Обновяване…';
+  else {
+    drawHome();
+    if (!$('vitals').hidden && !$('wget').disabled && !$('airget').disabled) {
+      $('wmsg').textContent = $('airmsg').textContent = '';
+      drawBody();
+    }
+  }
+}
+/** Защо данните вече не се обновяват сами, ако чакат нещо от човека. */
+const waits = () =>
+  [
+    ['w', 'Withings'],
+    ['a', 'myAir'],
+  ]
+    .map(([k, n]) => {
+      const e = stuck(k);
+      return !e
+        ? ''
+        : e === 'm-code' || e === 'm-late' || e === 'm-badcode'
+          ? 'myAir иска код от имейла. Отворете „Здраве“ и докоснете „Обнови от myAir“.'
+          : `${n}: ${why({ message: e })}`;
+    })
+    .filter(Boolean)
+    .join(' ');
 /** Един бутон за всички свързани уреди. Ако myAir иска код, отваря екрана, където се въвежда. */
 export async function refreshAll() {
   if (dashBusy) return;
@@ -330,6 +362,7 @@ export async function refreshAll() {
   } finally {
     dashBusy = false;
     dashNote = errs.join(' ');
+    dashFull = !!dashNote;
     $('refresh').disabled = false;
     drawTiles();
   }

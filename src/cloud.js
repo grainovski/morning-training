@@ -265,7 +265,7 @@ export const wrong = (u) =>
           : /script\.google\.com\/.*(\/edit|\/home|\/projects)/.test(u)
             ? 'u-edit'
             : 'u-bad';
-export async function bridge(url, action, since = 0, sleepSince = 0, code, state) {
+export async function bridge(url, action, since = 0, sleepSince = 0, code, state, key) {
   const bad = wrong(url);
   if (bad) throw new Error(bad);
   let r, text;
@@ -275,7 +275,7 @@ export async function bridge(url, action, since = 0, sleepSince = 0, code, state
     const o = {
       method: 'POST',
       credentials: 'omit',
-      body: JSON.stringify({ action, since, sleepSince, code, state, token }),
+      body: JSON.stringify({ action, since, sleepSince, code, state, token, key: key || undefined }),
     };
     text = (await http(url, o, 90000)).text;
   } catch (e) {

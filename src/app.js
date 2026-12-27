@@ -17,6 +17,7 @@ import { addWalk } from './diary.js';
 import { drawBody, myair, setCm, setDraft, setKg, withings, withingsBack } from './health.js';
 import { drawProg, setProg, toCalendar } from './week.js';
 import { SITE, login, logout, quietSync, resync, syncSoon, wipe } from './sync.js';
+import { autoRefresh } from './auto.js';
 import { checkVersion, watchWeb, webUpdate } from './update.js';
 import { addOld, copyNote, openCopy, saveCopy } from './copies.js';
 
@@ -295,6 +296,7 @@ function wire() {
       checkVersion();
     });
   }
+  addEventListener('online', autoRefresh);
   if (/Android/.test(navigator.userAgent) && !window.AndroidVoice) {
     // бутонът „Назад“ на телефона връща екран, вместо да затваря приложението
     addEventListener('click', () => {
@@ -314,6 +316,7 @@ function wire() {
       if (cloud.native) checkVersion();
       if (document.body.dataset.screen === 'home') drawHome();
       if (cloud.native && user && (store.get('dirty', false) || Date.now() - store.get('syncAt', 0) > 9e5)) quietSync();
+      autoRefresh();
     }
   });
 }
@@ -331,6 +334,7 @@ async function main() {
     addEventListener('online', () => cloud.load().catch(() => {}));
     watchWeb().catch(() => {});
   }
+  autoRefresh();
   const data = window.MT_DATA,
     u8 = Uint8Array.from(atob(data.bin), (c) => c.charCodeAt(0));
   try {

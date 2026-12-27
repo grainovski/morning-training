@@ -8,15 +8,16 @@ import { later, training } from './player.js';
 import { dm, iso, pad } from './diary.js';
 import { ensure } from './week.js';
 import { syncSoon, why } from './sync.js';
+import { dropKey, getKey, mark } from './auto.js';
 
 export const bg1 = (n) => String(n).replace('.', ',');
-function setBody(o, at = Date.now()) {
+function setBody(o, at = Date.now(), dirty = true) {
   for (const [k, v] of Object.entries(o)) {
     st[k] = v;
     store.set(k, v);
     store.set(k + 'At', at);
   }
-  store.set('dirty', true);
+  if (dirty) store.set('dirty', true);
 }
 export function setKg(input, msg) {
   const v = Math.round(+$(input).value * 10) / 10;
@@ -41,8 +42,11 @@ export function setCm() {
   return true;
 }
 export function drawBody() {
-  $('kg2').value = st.kg ?? '';
-  $('cm').value = st.cm ?? '';
+  if (!['kg2', 'cm'].includes(document.activeElement?.id)) {
+    // тихото обновяване не бива да трие това, което човекът въвежда
+    $('kg2').value = st.kg ?? '';
+    $('cm').value = st.cm ?? '';
+  }
   const b = B.bmi(st.kg, st.cm);
   $('bmi').textContent = b ? `Индекс на телесната маса: ${bg1(b)}` : '';
   $('bmitext').textContent = b
@@ -131,15 +135,22 @@ export const stamp = (t) => {
 };
 
 // ───────── Withings ─────────
-function useHealth(r) {
+let sleepErr = false; // скриптът е нов, но Withings не върна съня
+/** Записва прочетеното. dirty: да се прати и в Drive. */
+export function takeHealth(r, dirty = true) {
+  sleepErr = r.sleep === null;
   st.health = B.mergeHealth(st.health, { ...r, sleepAt: Array.isArray(r.sleep) ? r.at : 0 });
   store.set('health', st.health);
   const l = st.health.kg.at(-1);
-  if (l && l[0] > store.get('kgAt', 0)) setBody({ kg: l[1] }, l[0]);
-  if (B.okCm(r.cm) && (r.cmAt ?? 0) > store.get('cmAt', 0)) setBody({ cm: r.cm }, r.cmAt);
-  store.set('dirty', true);
+  if (l && l[0] > store.get('kgAt', 0)) setBody({ kg: l[1] }, l[0], dirty);
+  if (B.okCm(r.cm) && (r.cmAt ?? 0) > store.get('cmAt', 0)) setBody({ cm: r.cm }, r.cmAt, dirty);
+  if (dirty) store.set('dirty', true);
 }
-let sleepErr = false; // скриптът е нов, но Withings не върна съня
+export function takeAir(r, dirty = true) {
+  st.air = B.mergeAir(st.air, r);
+  store.set('air', st.air);
+  if (dirty) store.set('dirty', true);
+}
 let draft = null; // поставеният, но още незаписан адрес: остава в полето и след грешка
 export const setDraft = (v) => (draft = v);
 export async function withings(action) {
@@ -178,6 +189,7 @@ export async function withings(action) {
         : 'Разрешете достъпа в прозореца на Withings, после докоснете „Обнови данните“.';
     } else if (action === 'disconnect') {
       st.wurl = '';
+      dropKey();
       setDraft(null);
       st.health = B.empty();
       store.set('wurl', '');
@@ -187,8 +199,9 @@ export async function withings(action) {
       store.set('dirty', true);
       $('wmsg').textContent = 'Връзката е прекъсната и данните от Withings са изтрити от приложението.';
     } else {
-      sleepErr = r.sleep === null;
-      useHealth(r);
+      takeHealth(r);
+      mark('w');
+      getKey();
       $('wmsg').textContent =
         `Обновено на ${stamp(st.health.at)}.${r.sleep === null ? ' Withings не върна данните за съня. Опитайте по-късно.' : ''}`;
       drawHome();
@@ -197,6 +210,7 @@ export async function withings(action) {
   } catch (e) {
     win?.close();
     err = $('wmsg').textContent = why(e);
+    if (action === 'data') mark('w', e.message);
     if (/^[uw]-/.test(e.message) && !['w-limit', 'w-withings'].includes(e.message)) $('wset').open = true;
   } finally {
     for (const b of ['wconn', 'wget', 'woff']) $(b).disabled = false;
@@ -218,16 +232,19 @@ export async function myair(action, code) {
     if (action === 'myairoff') {
       st.air = B.cleanAir(null);
       store.set('airOff', Date.now());
+      store.set('air', st.air);
+      store.set('dirty', true);
       $('airmsg').textContent = 'Данните от myAir са изтрити от приложението, а имейлът и паролата от скрипта.';
     } else {
-      st.air = B.mergeAir(st.air, r);
+      takeAir(r);
+      mark('a');
+      getKey();
       $('airmsg').textContent = '';
     }
-    store.set('air', st.air);
-    store.set('dirty', true);
     syncSoon();
   } catch (e) {
     err = $('airmsg').textContent = why(e);
+    if (action === 'myair') mark('a', e.message);
     if (e.message === 'm-code') {
       $('aircodebox').hidden = false;
       $('aircode').focus();
