@@ -3,7 +3,8 @@ import * as J from './log.js';
 import * as R from './repeat.js';
 import { $, el, st } from './state.js';
 import { ask } from './nav.js';
-import { FEEL, KIND, LVL, ddmm, kcalText, mins, repBy, repeat, saveLog, unrepeat } from './done.js';
+import { FEEL, KIND, LVL, kcalText, mins, repBy, repeat, saveLog, unrepeat } from './done.js';
+import { ddmm } from './days.js';
 import { goals } from './week.js';
 import { drawSync, syncSoon } from './sync.js';
 

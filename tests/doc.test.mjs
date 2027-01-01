@@ -17,7 +17,7 @@ const T = Date.UTC(2026, 11, 20),
     feel: 0,
     u: T,
   };
-const own = (log, reps = [], prog = W.fresh()) => ({ log, kg: 80, kgAt: T, cm: 180, cmAt: T, prog, cal: null, reps });
+const own = (log, reps = [], prog = W.fresh()) => ({ log, kg: 80, kgAt: T, cm: 180, cmAt: T, prog, reps });
 // непознато поле в познат запис
 const log = J.merge([], [{ ...walk, hr: 120, nested: { a: [1] } }]);
 assert.equal(log[0].hr, 120);
@@ -52,6 +52,8 @@ const plain = D.compose(own(log)),
 assert.deepEqual(rest, D.none());
 assert.equal(JSON.stringify(D.compose(own(J.merge([], plain.log)), rest)), JSON.stringify(plain));
 assert.deepEqual(D.restOf([null, 5, 'x', [], { log: 'x', reps: {}, prog: [] }]), D.none());
+// календарът от версиите до 1.14 вече не се ползва, но остава във файла за устройствата, които още не са обновени
+assert.deepEqual(D.compose(own(log), D.restOf([{ ...plain, cal: { id: 'c' } }])).cal, { id: 'c' });
 // файл, който само по-нова версия може да записва
 assert(!D.tooNew([plain, null, { need: D.FORMAT }]));
 assert(D.tooNew([plain, { need: D.FORMAT + 1 }]));

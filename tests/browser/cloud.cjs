@@ -37,11 +37,8 @@ srv
       b = await chromium.launch(),
       errs = [];
     const drive = {};
-    const cals = {},
-      wcalls = [];
-    let calN = 0,
-      calmode = 'off',
-      wmode = 'login',
+    const wcalls = [];
+    let wmode = 'login',
       wstate = 'bad',
       emode = '',
       smode = 'old',
@@ -134,32 +131,6 @@ srv
         if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
         calls.push(q.method() + ' ' + u.pathname);
         const J = (o) => r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(o) });
-        if (u.pathname.startsWith('/calendar/v3/calendars')) {
-          const [, , , , cid, , eid] = u.pathname.split('/'),
-            m = q.method();
-          if (calmode === 'off') return r.fulfill({ status: 403, headers: cors, body: '{}' });
-          if (!cid) {
-            const id = 'c' + ++calN;
-            cals[id] = {};
-            return J({ id });
-          }
-          if (!cals[cid]) return r.fulfill({ status: 404, headers: cors, body: '{}' });
-          if (u.pathname.endsWith('/events')) {
-            if (m === 'GET') return J({ items: Object.entries(cals[cid]).map(([id, e]) => ({ id, ...e })) });
-            cals[cid]['e' + ++calN] = JSON.parse(q.postData());
-            return J({});
-          }
-          if (eid) {
-            if (m === 'PUT') cals[cid][eid] = JSON.parse(q.postData());
-            else delete cals[cid][eid];
-            return m === 'PUT' ? J({}) : r.fulfill({ status: 204, headers: cors });
-          }
-          if (m === 'DELETE') {
-            delete cals[cid];
-            return r.fulfill({ status: 204, headers: cors });
-          }
-          return J({ id: cid });
-        }
         if (u.pathname === '/mode')
           return r.fulfill({ headers: cors, body: mode === 'ok' ? 'ok ' + (u.searchParams.get('s') ?? '') : mode });
         if (mode === 'down') return r.fulfill({ status: 500, headers: cors, body: '' });
@@ -243,36 +214,16 @@ srv
     await p.waitForFunction(() => !document.getElementById('make').disabled);
     assert.equal(await scr(p), 'home');
     assert.equal(await p.evaluate(() => MT.st.log.filter((e) => !e.del).length), 1);
+    await p.click('[data-go=log]');
+    await p.click('#syncbtn');
+    await p.waitForTimeout(500);
     await p.click('[data-go=prog]');
     assert.equal(await scr(p), 'prog');
     await p.waitForTimeout(400);
-    await p.click('#calgo');
-    await p.waitForFunction(() => /API/.test(document.getElementById('calmsg').textContent));
-    console.log(await p.textContent('#calmsg'));
-    calmode = 'on';
-    const E = () =>
-      Object.values(cals).map((c) =>
-        Object.values(c).map((e) => (e.recurrence?.[0] ?? '--').slice(-2) + ' ' + e.summary),
-      );
-    await p.click('#calgo');
-    await p.waitForFunction(() => /Готово/.test(document.getElementById('calmsg').textContent));
-    console.log(E());
-    assert.equal(E().length, 1);
-    assert.equal(E()[0].length, 6);
-    await p.click('#calgo');
-    await p.waitForTimeout(500);
-    assert.equal(E()[0].length, 6);
-    await p.selectOption('#pd1', 'rest');
-    await p.selectOption('#pd6', 'walk');
+    assert(!(await p.isVisible('#remcard')), 'напомнянията са само в приложението за Android');
     await p.fill('#ptime', '08:15');
     await p.waitForTimeout(300);
-    console.log(await p.textContent('#calmsg'));
     await p.screenshot({ path: OUT + '/c_prog.jpg', type: 'jpeg', fullPage: true });
-    await p.click('#calgo');
-    await p.waitForTimeout(700);
-    console.log(E());
-    assert.equal(E()[0].length, 6);
-    assert(Object.values(Object.values(cals)[0]).every((e) => /T08:15/.test(e.start.dateTime)));
     // повторение следващата седмица
     await p.click('[data-go=home]');
     await run(p);
@@ -281,14 +232,8 @@ srv
     console.log(await rm(), '|', await p.textContent('#repgo'));
     const want = await ids();
     await p.click('#repgo');
-    await p.waitForFunction(() => !/Обновяване/.test(document.getElementById('repmsg').textContent));
+    await p.waitForTimeout(500);
     console.log(await rm());
-    console.log(E());
-    const ex = Object.values(Object.values(cals)[0]);
-    console.log(
-      ex.map((e) => e.recurrence?.[1]).filter(Boolean),
-      ex.filter((e) => !e.recurrence).map((e) => e.start.dateTime + ' ' + e.summary),
-    );
     await p.screenshot({ path: OUT + '/c_rep.jpg', type: 'jpeg', fullPage: true });
     await p2.click('#syncbtn');
     await p2.waitForTimeout(500);
@@ -327,16 +272,11 @@ srv
     });
     await p.click('[data-go=prog]');
     await p.click('#replist button');
-    await p.waitForFunction(
-      () =>
-        /отменено/.test(document.getElementById('repcal').textContent) &&
-        !/Обновяване/.test(document.getElementById('repcal').textContent),
-    );
+    await p.waitForFunction(() => /отменено/.test(document.getElementById('repcal').textContent));
     console.log(await p.textContent('#repcal'));
-    assert(!Object.values(Object.values(cals)[0]).some((e) => !e.recurrence || e.recurrence[1]));
     await p2.click('#syncbtn');
     await p2.waitForTimeout(500);
-    assert.equal(await p2.evaluate(() => MT.st.prog.time + MT.st.cal.id), '08:15' + Object.keys(cals)[0]);
+    assert.equal(await p2.evaluate(() => MT.st.prog.time), '08:15');
     await p.click('[data-go=vitals]');
     const G = 'https://script.google.com/macros/s/AKfycbxAAAAAAAAAAAAAAAAAAAAA/exec',
       msg = async (v) => {
@@ -453,7 +393,7 @@ srv
     await p2.click('#askyes');
     await p2.waitForFunction(() => document.body.dataset.screen === 'login');
     assert(!drive.A);
-    assert.equal(Object.keys(cals).length, 0);
+    assert(!calls.some((x) => x.includes('/calendar/')));
     assert(wcalls.includes('disconnect'));
     assert(wcalls.includes('myairoff'));
     console.log('изтриване: да', await p2.evaluate(() => Object.keys(localStorage)));

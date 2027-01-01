@@ -15,7 +15,8 @@ import { enter, leave, offerRun, pause, spent, start, tick } from './player.js';
 import { drawDone, finish, repBy, repeat, saveLog, unrepeat } from './done.js';
 import { addWalk } from './diary.js';
 import { drawBody, myair, setCm, setDraft, setKg, withings, withingsBack } from './health.js';
-import { drawProg, setProg, toCalendar } from './week.js';
+import { drawProg, setProg } from './week.js';
+import { arm, drawRemind, firstAsk, setRemind } from './remind.js';
 import { SITE, login, logout, quietSync, resync, syncSoon, wipe } from './sync.js';
 import { autoRefresh } from './auto.js';
 import { checkVersion, watchWeb, webUpdate } from './update.js';
@@ -139,9 +140,8 @@ function wire() {
   $('ptime').onchange = () => ($('ptime').value ? setProg({ time: $('ptime').value }) : drawProg());
   $('pmin').onchange = () => setProg({ minutes: +$('pmin').value });
   $('pwalk').onchange = () => setProg({ walk: +$('pwalk').value });
-  $('calgo').onclick = () => toCalendar(false);
-  $('caloff').onclick = () =>
-    ask('Да махна ли календара „Сутрешна тренировка“ с всички тренировки в него?', () => toCalendar(true));
+  $('remgo').onclick = () => setRemind(true);
+  $('remoff').onclick = () => setRemind(false);
   $('wurl').oninput = () => {
     setDraft($('wurl').value);
   };
@@ -159,7 +159,7 @@ function wire() {
   $('wipe').onclick = () =>
     ask(
       user
-        ? 'Да изтрия ли всичко: дневника, програмата, здравните данни, календара на приложението и копието в Google Drive? Това не може да се върне.'
+        ? 'Да изтрия ли всичко: дневника, програмата, здравните данни и копието в Google Drive? Това не може да се върне.'
         : 'Да изтрия ли дневника, програмата и данните за тялото от това устройство? Това не може да се върне.',
       wipe,
     );
@@ -287,6 +287,7 @@ function wire() {
   if (cloud.native) {
     for (const a of document.querySelectorAll('a[href="privacy.html"]')) a.href = SITE + 'privacy.html';
     window.MTapp.returned = withingsBack;
+    window.MTapp.notified = drawRemind;
     window.MTapp.saved = (ok) =>
       copyNote(
         ok ? 'Копието е записано. В него са и здравните ви данни, затова го пазете.' : 'Копието не можа да се запише.',
@@ -313,6 +314,7 @@ function wire() {
     else {
       redraw();
       webUpdate?.();
+      arm();
       if (cloud.native) checkVersion();
       if (document.body.dataset.screen === 'home') drawHome();
       if (cloud.native && user && (store.get('dirty', false) || Date.now() - store.get('syncAt', 0) > 9e5)) quietSync();
@@ -328,6 +330,7 @@ async function main() {
     quietSync();
     withingsBack();
     checkVersion();
+    firstAsk();
   }
   if (cloud.enabled && !cloud.native) {
     cloud.load().catch(() => {});

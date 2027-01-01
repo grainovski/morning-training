@@ -1,4 +1,4 @@
-// Повторение следващата седмица: ден, сливане, отмяна, съседни силови дни и календарът
+// Повторение следващата седмица: ден, сливане, отмяна, съседни силови дни и напомнянията
 import assert from 'node:assert';
 import * as R from '../src/repeat.js';
 import * as W from '../src/program.js';
@@ -43,30 +43,9 @@ const p = { ...W.fresh(), u: 1 };
 assert.equal(R.planned(p, '2026-12-31'), 'tai');
 assert(R.tight(r, p, l, []));
 assert(!R.tight(r, null, l, []));
-// календар
-const Z = 'Europe/Sofia',
-  base = W.events(p, now - 9 * 864e5, Z, 'u'),
-  have = base.map((x, i) => ({ id: 'e' + i, ...x, start: { dateTime: x.start.dateTime + '+02:00' } })),
-  ev = W.events(p, now, Z, 'u', l, have),
-  d = W.diff(have, ev);
-assert.deepEqual([d.put.length, d.del.length, d.add.length], [1, 0, 1]);
-const th = d.put[0][1];
-assert.equal(th.start.dateTime, '2026-12-17T07:30:00');
-assert.deepEqual(th.recurrence, ['RRULE:FREQ=WEEKLY;BYDAY=TH', 'EXDATE;TZID=Europe/Sofia:20261231T073000']);
-assert.equal(d.add[0].start.dateTime, '2026-12-31T07:30:00');
-assert.equal(d.add[0].recurrence, undefined);
-const after = have.map((x) => (x.id === d.put[0][0] ? { id: x.id, ...th } : x)).concat({ id: 'n', ...d.add[0] });
-assert.deepEqual(W.diff(after, W.events(p, now, Z, 'u', l, after)), { put: [], del: [], add: [] });
-const back = W.diff(after, W.events(p, now, Z, 'u', [], after));
-assert.deepEqual([back.put.length, back.del, back.add.length], [1, ['n'], 0]);
-assert.deepEqual(back.put[0][1].recurrence.length, 1);
-const fresh = W.events(p, now, Z, 'u', l).find((x) => x.extendedProperties.private.mtDay === 'TH');
-assert.equal(fresh.start.dateTime, '2027-01-07T07:30:00');
-assert.equal(fresh.recurrence.length, 1);
-const rest = W.cleanProgram({ ...p, days: ['power', 'tai', 'power', 'rest', 'power', 'tai', 'rest'] });
-assert.equal(W.events(rest, now, Z, 'u', l).filter((x) => x.start.dateTime.startsWith('2026-12-31')).length, 1);
-const same = { ...R.repOf({ ...e, kind: 'tai', ex: { n: 15, m: pickTai({ minutes: 15 }), s: soft } }, now) };
-assert(!R.differs(same, p));
-assert.equal(R.calStamp(p, [same]), 1);
-assert.equal(R.calStamp(p, l), r.u);
+// напомняния: повторението замества програмата само за своя ден, отменено не участва
+assert.deepEqual(W.reminders(p, l).only, {
+  '2026-12-31': ['Силова тренировка, 18 мин', 'Начало в 07:30. Повторение'],
+});
+assert.deepEqual(W.reminders(p, del).only, {});
 console.log('ok');

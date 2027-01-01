@@ -6,12 +6,10 @@ const CLIENT = window.MT_CONFIG?.clientId ?? '',
 /** В приложението за Android входът минава през профилите на телефона (AccountManager), защото Google не го позволява във вградена страница. */
 export const native = !!window.AndroidApp?.token;
 export const enabled = native || (!!CLIENT && (location.protocol === 'https:' || location.hostname === 'localhost'));
-export const CAL = 'https://www.googleapis.com/auth/calendar.app.created';
 let token = '',
   until = 0,
-  lib = null,
-  granted = '';
-export const hasToken = (scope) => !!token && Date.now() < until && (!scope || granted.split(' ').includes(scope));
+  lib = null;
+export const hasToken = () => !!token && Date.now() < until;
 export function load() {
   if (native) return Promise.resolve();
   return (lib ??= new Promise((ok, no) => {
@@ -38,8 +36,8 @@ if (native)
     returned: () => {},
   };
 /** quiet: без прозорци, само ако човекът вече е дал разрешение. */
-async function phone(email, extra, quiet) {
-  const scope = `openid email profile ${DRIVE} ${extra}`.trim();
+async function phone(email, quiet) {
+  const scope = `openid email profile ${DRIVE}`;
   for (let again = false; ; again = true) {
     const r = await new Promise((ok) => {
       asks.set(++askNo, ok);
@@ -75,36 +73,29 @@ async function phone(email, extra, quiet) {
       continue;
     } // телефонът пази достъпа до час; иска се нов
     if (left <= 60) throw new Error('expired');
-    for (const [s, e] of [
-      [DRIVE, 'scope'],
-      [extra, 'calscope'],
-    ])
-      if (s && !has.includes(s)) {
-        window.AndroidApp.drop(r.token);
-        throw new Error(e);
-      }
-    granted = has.join(' ');
+    if (!has.includes(DRIVE)) {
+      window.AndroidApp.drop(r.token);
+      throw new Error('scope');
+    }
     token = r.token;
     until = Date.now() + (left - 60) * 1000;
     return;
   }
 }
 /** Трябва да се извика направо от докосване, защото Google отваря прозорец. */
-export function signIn(email, extra = '', quiet = false) {
-  if (native) return phone(email, extra, quiet);
+export function signIn(email, quiet = false) {
+  if (native) return phone(email, quiet);
   return new Promise((ok, no) => {
     if (!window.google?.accounts?.oauth2) return no(new Error('offline'));
     google.accounts.oauth2
       .initTokenClient({
         client_id: CLIENT,
-        scope: `openid email profile ${DRIVE} ${extra}`.trim(),
+        scope: `openid email profile ${DRIVE}`,
         prompt: email ? '' : 'select_account',
         ...(email ? { login_hint: email } : {}),
         callback: (r) => {
           if (r.error || !r.access_token) return no(new Error('denied'));
           if (!google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE)) return no(new Error('scope'));
-          if (extra && !google.accounts.oauth2.hasGrantedAllScopes(r, extra)) return no(new Error('calscope'));
-          granted = r.scope ?? '';
           token = r.access_token;
           until = Date.now() + (Number(r.expires_in) - 60) * 1000;
           ok();
@@ -199,47 +190,6 @@ export function forget(revoke) {
   } else if (revoke && hasToken()) window.google?.accounts.oauth2.revoke(token, () => {});
   token = '';
   until = 0;
-}
-
-// ───────── Google Calendar: само собствен календар на приложението, без достъп до останалите ─────────
-const CALS = 'https://www.googleapis.com/calendar/v3/calendars',
-  J = (method, o) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
-const gone = (e) => e.status === 404 || e.status === 410;
-/** Привежда календара към програмата; връща номера му. plan(existing) дава { put, del, add }. */
-export async function calendar(id, zone, plan) {
-  if (id)
-    try {
-      await api(`${CALS}/${encodeURIComponent(id)}`);
-    } catch (e) {
-      if (!gone(e)) throw e;
-      id = '';
-    }
-  if (!id) id = (await api(CALS, J('POST', { summary: 'Сутрешна тренировка', timeZone: zone }))).id;
-  const base = `${CALS}/${encodeURIComponent(id)}/events`,
-    have = [];
-  let page = '';
-  do {
-    const r = await api(`${base}?maxResults=250${page && '&pageToken=' + encodeURIComponent(page)}`);
-    have.push(...(r.items ?? []).filter((e) => e.status !== 'cancelled' && !e.recurringEventId));
-    page = r.nextPageToken;
-  } while (page);
-  const { put, del, add } = plan(have);
-  for (const [k, e] of put) await api(`${base}/${encodeURIComponent(k)}`, J('PUT', e));
-  for (const k of del)
-    try {
-      await api(`${base}/${encodeURIComponent(k)}`, { method: 'DELETE' });
-    } catch (e) {
-      if (!gone(e)) throw e;
-    }
-  for (const e of add) await api(base, J('POST', e));
-  return id;
-}
-export async function dropCalendar(id) {
-  try {
-    await api(`${CALS}/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  } catch (e) {
-    if (!gone(e)) throw e;
-  }
 }
 
 // ───────── Мост към Withings: скрипт в Google акаунта на самия човек ─────────

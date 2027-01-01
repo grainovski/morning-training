@@ -1,12 +1,11 @@
-// Самостоятелното приложение за Android: страница от файл с имитация на моста AndroidApp. Без вход, вход, тиха синхронизация, данни отпреди входа, Withings, грешки
+// Самостоятелното приложение за Android: страница от файл с имитация на моста AndroidApp. Без вход, напомняния, вход, тиха синхронизация, данни отпреди входа, Withings, грешки
 const ROOT = require('path').resolve(__dirname, '../..'),
   PAGE = require('url').pathToFileURL(ROOT + '/dist/index.html').href,
   OUT = process.env.OUT || require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'mt-')),
   assert = require('assert'),
   chromium = require('./chrome.cjs'),
   seed = require('./seed.cjs');
-const CAL = 'https://www.googleapis.com/auth/calendar.app.created',
-  SCRIPT = 'https://script.google.com/macros/s/AKfycbTESTTESTTESTTESTTEST/exec';
+const SCRIPT = 'https://script.google.com/macros/s/AKfycbTESTTESTTESTTESTTEST/exec';
 (async () => {
   const b = await chromium.launch(),
     errs = [];
@@ -22,7 +21,6 @@ const CAL = 'https://www.googleapis.com/auth/calendar.app.created',
       lack = false,
       ver = null,
       vers = 0,
-      cals = 0,
       posts = [];
     await c.exposeFunction('_native', (kind, ...a) => {
       if (kind === 'drop') {
@@ -45,6 +43,16 @@ const CAL = 'https://www.googleapis.com/auth/calendar.app.created',
         },
         drop() {
           _native('drop');
+        },
+        remind(x) {
+          _native('remind', x);
+          return x ? Date.now() + 36e5 : 0;
+        },
+        canNotify: () => localStorage.getItem('_can') === '1',
+        askNotify() {
+          _native('ask');
+          localStorage.setItem('_can', '1');
+          setTimeout(() => MTapp.notified(), 20);
         },
         open(u) {
           _native('open', u);
@@ -91,12 +99,6 @@ const CAL = 'https://www.googleapis.com/auth/calendar.app.created',
                 : { error: 'state' }
               : { kg: [[Date.now() - 1e6, 80.5]], bp: [], steps: {}, cm: 180, cmAt: 1, at: Date.now(), sleep: [] },
         );
-      }
-      if (u.includes('/calendar/')) {
-        cals++;
-        if (m === 'GET') return json(r, u.includes('/events') ? { items: [] } : { id: 'c1' });
-        posts.push(JSON.parse(q.postData() || '{}'));
-        return json(r, { id: 'c1' });
       }
       if (u.includes('/upload/')) {
         const t = q.postData();
@@ -169,16 +171,48 @@ const CAL = 'https://www.googleapis.com/auth/calendar.app.created',
     await p.reload();
     await ready();
     await p.waitForTimeout(500);
-    assert.equal(calls[0][4], true, 'тихо');
+    assert.equal(calls.find((x) => x[0] === 'token')[4], true, 'тихо');
     assert.equal(await cnt(), n + 1);
     assert(!(await vis('#ask')));
     await p.click('#nav [data-go=prog]');
-    await p.click('#calgo');
-    await p.waitForFunction(() => /Готово/.test(document.getElementById('calmsg').textContent));
-    assert(calls.some((x) => x[3]?.includes(CAL) && x[4] === false));
-    assert(cals > 3);
-    assert(JSON.stringify(posts).includes('https://grainovski.github.io/morning-training/'));
-    assert(!JSON.stringify(posts).includes('file://'));
+    const said = () => p.textContent('#remmsg'),
+      plans = () => calls.filter((x) => x[0] === 'remind').map((x) => x[1]);
+    assert.match(await said(), /10 минути преди/);
+    assert(plans().every((x) => x === ''));
+    await p.click('#remgo');
+    await p.waitForFunction(() => /Следващото/.test(document.getElementById('remmsg').textContent));
+    assert(calls.some((x) => x[0] === 'ask'));
+    assert(!(await vis('#remgo')));
+    await p.fill('#ptime', '08:15');
+    await p.waitForTimeout(100);
+    assert.equal(JSON.parse(plans().at(-1)).time, '08:15');
+    await p.locator('#remcard').screenshot({ path: OUT + '/a_remind.png' });
+    await p.evaluate(() => {
+      localStorage.setItem('_can', '0');
+      MTapp.notified();
+    });
+    assert.match(await said(), /спрени/);
+    assert(await vis('#remgo'));
+    await p.click('#remoff');
+    await p.waitForTimeout(50);
+    assert.equal(plans().at(-1), '');
+    // който е ползвал календара, получава напомнянията включени и една молба за разрешение
+    await p.evaluate(() => {
+      localStorage.removeItem('mt.u.1.remind');
+      localStorage.setItem('mt.u.1.cal', '{"id":"c1","u":1,"at":1}');
+    });
+    calls.length = 0;
+    await p.reload();
+    await ready();
+    await p.waitForTimeout(100);
+    assert.equal(calls.filter((x) => x[0] === 'ask').length, 1);
+    assert.equal(JSON.parse(plans()[0]).week.length, 7);
+    assert(!calls.some((x) => x[0] === 'token' && /calendar/.test(x[3])));
+    await p.evaluate(() => localStorage.setItem('_can', '0'));
+    await p.reload();
+    await ready();
+    await p.waitForTimeout(100);
+    assert.equal(calls.filter((x) => x[0] === 'ask').length, 1, 'пита веднъж');
     await p.click('#nav [data-go=vitals]');
     await p.evaluate(() => {
       for (const d of document.querySelectorAll('details')) d.open = true;
@@ -201,6 +235,8 @@ const CAL = 'https://www.googleapis.com/auth/calendar.app.created',
     assert.equal(await p.evaluate(() => localStorage.getItem('mt.withings')), null);
     await p.click('#nav [data-go=home]');
     await p.click('#logout');
+    await p.waitForTimeout(50);
+    assert.equal(plans().at(-1), '', 'след изход не напомня');
     assert.equal(await scr(), 'login');
     await p.click('#nologin');
     assert.equal(await cnt(), n);

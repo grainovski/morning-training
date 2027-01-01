@@ -9,7 +9,7 @@ import { cleanRep } from './repeat.js';
  * тогава само четат файла и молят за обновяване, вместо да го презапишат.
  */
 export const FORMAT = 3;
-const TOP = 'v log kg kgAt cm cmAt prog cal wurl wurlAt health healthOff air airOff reps'.split(' ');
+const TOP = 'v log kg kgAt cm cmAt prog wurl wurlAt health healthOff air airOff reps'.split(' ');
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x),
   list = (x) => (Array.isArray(x) ? x : []);
 export const none = () => ({ top: {}, log: [], reps: [], prog: null });
@@ -56,7 +56,7 @@ export function compose(doc, rest = none()) {
 
 // ───────── Резервно копие във файл ─────────
 const APP = 'morning-training';
-/** Без адреса на скрипта и без календара: те важат за профила, не за дневника. */
+/** Без адреса на скрипта и без календара от версиите до 1.14: те важат за профила, не за дневника. */
 export function backup(doc, now) {
   const { wurl, wurlAt, cal, ...rest } = doc;
   // стойности отпреди да се пази датата им: нужна е дата, за да се приемат при връщане

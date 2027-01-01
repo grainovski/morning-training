@@ -6,18 +6,11 @@ const p = W.fresh(),
 console.log(W.outcome(p));
 const o = W.outcome(p);
 assert(o.power >= 2 && o.balance >= 3 && o.minutes >= 150 && !o.close);
-const ev = W.events(p, now, 'Europe/Sofia', 'https://x/');
-assert.equal(ev.length, 6);
-console.log(ev[0]);
-for (const e of ev) assert(new Date(e.start.dateTime) > now && new Date(e.start.dateTime) - now < 8 * 864e5);
-const have = ev.map((e, i) => ({ id: 'e' + i, ...e }));
-assert.deepEqual(W.diff(have, ev), { put: [], del: [], add: [] });
-const p2 = W.cleanProgram({ ...p, days: ['tai', 'tai', 'power', 'rest', 'power', 'tai', 'walk'] }),
-  d = W.diff(
-    [...have, { id: 'dup', ...ev[0] }, { id: 'mine', summary: 'чужд' }],
-    W.events(p2, now, 'Europe/Sofia', 'u'),
-  );
-assert.deepEqual([d.put.map((x) => x[0]), d.del, d.add.length], [['e0'], ['e3', 'dup'], 1]);
+const rem = W.reminders(W.cleanProgram({ ...p, days: ['power', 'tai', 'power', 'rest', 'power', 'tai', 'walk'] }));
+assert.deepEqual([rem.time, rem.lead, rem.week.length], ['07:30', 10, 7]);
+assert.deepEqual(rem.week[0], ['Силова тренировка, 15 мин', 'Начало в 07:30, после 20 минути разходка']);
+assert.equal(rem.week[3], null);
+assert.deepEqual(rem.week[6], ['Разходка, 30 мин', 'Начало в 07:30']);
 assert(W.outcome({ ...p, days: ['power', 'rest', 'rest', 'rest', 'rest', 'rest', 'power'] }).close);
 assert.equal(W.cleanProgram({ ...p, time: '25:00' }), null);
 assert.equal(W.cleanProgram({ days: ['x'] }), null);

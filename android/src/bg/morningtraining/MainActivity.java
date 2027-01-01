@@ -11,9 +11,11 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -32,7 +34,7 @@ import org.json.JSONObject;
 /** Показва приложението от файла в assets и му дава гласа на телефона, входа с Google през Android и връщането от Withings. */
 public class MainActivity extends Activity implements TextToSpeech.OnInitListener {
     private static final String GOOGLE = "com.google", PAGE = "file:///android_asset/index.html";
-    private static final int CHOOSE = 1, CONSENT = 2, SAVE = 3, OPEN = 4;
+    private static final int CHOOSE = 1, CONSENT = 2, SAVE = 3, OPEN = 4, NOTE = 5;
     private WebView web;
     private TextToSpeech tts;
     private volatile boolean voiceReady;
@@ -154,6 +156,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         } catch (JSONException e) { /* само низове, не се случва */ }
     }
 
+    // ───────── Известия: от Android 13 се искат, преди това са разрешени, докато човекът не ги спре ─────────
+    private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
+    private long askedAt;
+    private void askNotify(boolean settings) {
+        if (!settings && Build.VERSION.SDK_INT >= 33) { askedAt = SystemClock.elapsedRealtime(); requestPermissions(new String[] {NOTIFY}, NOTE); return; }
+        try { startActivity(new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE", getPackageName())); }
+        catch (ActivityNotFoundException e) { /* няма такъв екран */ }
+    }
+    @Override public void onRequestPermissionsResult(int kind, String[] names, int[] results) {
+        if (kind != NOTE) return;
+        // отказ без прозорец идва веднага: Android вече не пита и остават само настройките
+        boolean silent = !Reminders.allowed(this) && SystemClock.elapsedRealtime() - askedAt < 400;
+        if (silent) askNotify(true);
+        web.evaluateJavascript("window.MTapp && MTapp.notified && MTapp.notified()", null);
+    }
+
     // ───────── Резервно копие ─────────
     private void store(Uri file, String text) {
         boolean ok = false;
@@ -183,6 +201,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         @JavascriptInterface public String version() {
             try { PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0); return p.versionCode + " " + p.versionName; } catch (PackageManager.NameNotFoundException e) { return ""; }
         }
+        /** Напомнянията: програмата като JSON, празно ги спира. Връща часа на следващото или 0. */
+        @JavascriptInterface public double remind(String plan) { return Reminders.set(MainActivity.this, plan == null ? "" : plan); }
+        @JavascriptInterface public boolean canNotify() { return Reminders.allowed(MainActivity.this); }
+        /** Иска разрешение за известия; ако Android вече не пита, отваря настройките им. */
+        @JavascriptInterface public void askNotify() { runOnUiThread(new Runnable() { @Override public void run() { MainActivity.this.askNotify(false); } }); }
         @JavascriptInterface public String returned() { String r = returned; returned = ""; return r; }
     }
 
