@@ -8,7 +8,8 @@ import { drawHome } from './home.js';
 import { dropRep } from './setup.js';
 import { spent } from './player.js';
 import { drawLog } from './diary.js';
-import { calNote, drawProg, toCalendar } from './week.js';
+import { drawProg } from './week.js';
+import { ddmm, wday } from './days.js';
 import { syncSoon } from './sync.js';
 
 export const mins = (sec) => Math.max(1, Math.round(sec / 60)),
@@ -84,10 +85,7 @@ export function drawDone() {
 
 // ───────── Повторение следващата седмица ─────────
 let repNote = '';
-export const WD = ['неделя', 'понеделник', 'вторник', 'сряда', 'четвъртък', 'петък', 'събота'],
-  ddmm = (d) => `${d.slice(8)}.${d.slice(5, 7)}`,
-  wday = (d) => WD[new Date(d + 'T12:00').getDay()],
-  repName = (r) => `${KIND[r.kind]}, ${r.minutes} мин`;
+export const repName = (r) => `${KIND[r.kind]}, ${r.minutes} мин`;
 /** Запазеното повторение на този запис, ако има. */
 export const repBy = (e, now = Date.now()) => {
   const r = R.repOn(st.reps, R.nextWeek(e.id, now));
@@ -109,24 +107,15 @@ function saveRep(r) {
   store.set('dirty', true);
   st.kind = today().kind;
 }
-/** Обновява екраните, а календара само ако в него нещо се променя. show получава кратко съобщение. */
-async function afterRep(r, text, show) {
-  const put = (t) => {
-    repNote = t;
-    show(t);
-    drawHome();
-    drawRep();
-    if (!$('log').hidden) drawLog();
-    if (!$('prog').hidden) drawProg();
-  };
-  const cal = user && st.cal?.id && st.prog && R.differs(r, st.prog);
-  put(cal ? `${text} Обновяване на календара…` : text);
-  if (cal) {
-    await toCalendar(false);
-    put(
-      `${text} ${st.cal.u >= R.calStamp(st.prog, st.reps) ? 'И календарът е обновен.' : `Календарът още не е обновен: ${calNote}`}`,
-    );
-  } else syncSoon();
+/** Обновява екраните; show получава кратко съобщение. */
+function afterRep(text, show) {
+  repNote = text;
+  show(text);
+  drawHome();
+  drawRep();
+  if (!$('log').hidden) drawLog();
+  if (!$('prog').hidden) drawProg();
+  syncSoon();
 }
 export function repeat(e, show) {
   const now = Date.now(),
@@ -143,7 +132,7 @@ export function repeat(e, show) {
           ? ' Има силова тренировка и в съседен ден, а мускулите имат нужда от почивка между тях.'
           : '';
       saveRep(r);
-      afterRep(r, `Запазена за ${wday(r.day)}, ${ddmm(r.day)}.${other}${near}`, show);
+      afterRep(`Запазена за ${wday(r.day)}, ${ddmm(r.day)}.${other}${near}`, show);
     };
   if (old && old.src !== r.src)
     ask(`За ${ddmm(r.day)} вече е запазена друга тренировка: ${repName(old)}. Да я заменя ли?`, save, 'Замени');
@@ -151,5 +140,5 @@ export function repeat(e, show) {
 }
 export function unrepeat(r, show) {
   saveRep({ ...r, u: Date.now(), del: true });
-  afterRep(r, `Повторението за ${ddmm(r.day)} е отменено.`, show);
+  afterRep(`Повторението за ${ddmm(r.day)} е отменено.`, show);
 }

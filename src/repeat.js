@@ -2,15 +2,12 @@
 import { extra } from './keep.js';
 import { INFO } from './info.js';
 import { fits } from './plan.js';
+import { ymd } from './program.js';
 import { addDays, weekOf, dayOf } from './log.js';
 const YMD = /^\d{4}-\d\d-\d\d$/,
-  pad = (n) => String(n).padStart(2, '0'),
   SLOTS = ['shoulders', 'trunk', 'qi', 'shift', 'step'],
   KEEP = 35;
-export const ymd = (t) => {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+export { ymd };
 const KNOWN = 'day kind level kit minutes main soft src u del'.split(' ');
 /** Приема само познати упражнения; del е отмяна, която се пази, за да не се върне от друго устройство. */
 export function cleanRep(r) {
@@ -47,7 +44,7 @@ export function cleanRep(r) {
     ...(r.del ? { del: true } : {}),
   };
 }
-/** За всеки ден остава по-новата промяна; отминалите пазим пет седмици, колкото календарът да остане верен назад. */
+/** За всеки ден остава по-новата промяна; отминалите пазим пет седмици. */
 export function mergeReps(a, b, now) {
   const m = new Map(),
     from = ymd(addDays(now, -KEEP));
@@ -78,10 +75,6 @@ export const repOf = (e, now) =>
     : null;
 export const repOn = (reps, day) => reps.find((r) => r.day === day && !r.del) ?? null;
 export const planned = (prog, day) => prog?.days[(new Date(day + 'T12:00').getDay() + 6) % 7];
-/** Различава ли се от програмата за този ден: само тогава календарът има нужда от промяна. */
-export const differs = (r, prog) => planned(prog, r.day) !== r.kind || prog.minutes !== r.minutes;
-/** Кога за последно се е променило нещо, което календарът показва. */
-export const calStamp = (prog, reps) => Math.max(prog.u, ...reps.filter((r) => differs(r, prog)).map((r) => r.u));
 /** Има ли силова тренировка в съседен ден: по програма, запазена за повторение или вече направена. */
 export function tight(r, prog, reps, log) {
   if (r.kind !== 'power') return false;

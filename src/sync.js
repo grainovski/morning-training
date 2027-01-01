@@ -14,6 +14,7 @@ import { dm, drawLog, pad } from './diary.js';
 import { drawBody, setDraft } from './health.js';
 import { drawProg, ensure } from './week.js';
 import { autoRefresh, dropKey } from './auto.js';
+import { arm } from './remind.js';
 import { PAST, SEEN, drawOld, keepLocal, offerOld, past } from './copies.js';
 
 export const WHY = {
@@ -30,7 +31,6 @@ export const WHY = {
   android:
     'Android не успя да ви впише. Проверете дали профилът ви в Google е наред в настройките на телефона и опитайте отново.',
   closed: 'Прозорецът на Google беше затворен. Опитайте отново.',
-  calscope: 'Отбележете и достъпа до календара, за да се запишат тренировките.',
   other: 'Избрахте друг профил. Излезте от този профил и влезте с другия.',
   'u-empty': 'Поставете адреса на скрипта. Той завършва на /exec.',
   'u-page':
@@ -94,7 +94,6 @@ const ownDoc = () => ({
   cm: st.cm,
   cmAt: store.get('cmAt', 0),
   prog: st.prog,
-  cal: st.cal,
   wurl: st.wurl,
   wurlAt: store.get('wurlAt', 0),
   health: st.health,
@@ -124,10 +123,6 @@ export function takeDoc(d) {
     store.set('prog', p);
     st.minutes = p.minutes;
     store.set('minutes', p.minutes);
-  }
-  if (d.cal && typeof d.cal.id === 'string' && (d.cal.at ?? 0) > (st.cal?.at ?? 0)) {
-    st.cal = { id: d.cal.id, u: +d.cal.u || 0, at: +d.cal.at };
-    store.set('cal', st.cal);
   }
   if ((d.wurl === '' || cloud.BRIDGE.test(d.wurl)) && (d.wurlAt ?? 0) > store.get('wurlAt', 0)) {
     st.wurl = d.wurl;
@@ -226,7 +221,7 @@ export const quietSync = () =>
 async function quiet(sub) {
   try {
     if (!cloud.hasToken()) {
-      await cloud.signIn(user.email, '', true);
+      await cloud.signIn(user.email, true);
       if ((await cloud.me()).sub !== sub || user?.sub !== sub) return cloud.forget();
     }
     await busy;
@@ -284,24 +279,23 @@ export function logout() {
   setUser(null);
   localStorage.removeItem('mt.user');
   loadPrefs();
+  arm();
   go('login');
 }
 export async function wipe() {
   if (user) {
     try {
-      await ensure(st.cal?.id ? cloud.CAL : '');
+      await ensure();
       await busy;
       await sync(0);
       clearTimeout(checking);
       checking = 0;
       if (note) throw new Error(note);
-      if (st.cal?.id) await ensure(cloud.CAL);
       if (st.wurl)
         await Promise.all([
           cloud.bridge(st.wurl, 'disconnect').catch(() => {}),
           st.air.at ? cloud.bridge(st.wurl, 'myairoff').catch(() => {}) : 0,
         ]);
-      if (st.cal?.id) await cloud.dropCalendar(st.cal.id);
       await cloud.wipe();
     } catch (e) {
       note = 'Данните не са изтрити. ' + (note || why(e));

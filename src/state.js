@@ -51,7 +51,7 @@ export function loadPrefs() {
     prog: W.cleanProgram(store.get('prog', null)),
     health: B.cleanHealth(store.get('health', null)),
     air: B.cleanAir(store.get('air', null)),
-    cal: store.get('cal', null),
+    remind: store.get('remind', !!store.get('cal', null)?.id), // който е ползвал календара, получава напомнянията на телефона
     wurl: store.get('wurl', ''),
     log: J.merge(store.get('log', []), []),
     reps: R.mergeReps(store.get('reps', []), [], Date.now()),

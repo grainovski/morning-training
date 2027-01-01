@@ -1,4 +1,5 @@
 // Начален екран: днешната тренировка и плочките
+import { arm } from './remind.js';
 import { KIT } from './info.js';
 import * as J from './log.js';
 import * as B from './body.js';
@@ -16,6 +17,7 @@ import { stuck } from './auto.js';
 
 let kindDay = J.dayOf(Date.now()); // ако приложението стои отворено до другия ден, предложението се обновява
 export function drawHome() {
+  arm();
   const nd = J.dayOf(Date.now());
   if (nd !== kindDay && !st.playing) {
     kindDay = nd;
